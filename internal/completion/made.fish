@@ -83,6 +83,31 @@ function __made_task_start
     __made_no_positional; and not __made_check_mode
 end
 
+# __made_dry_run_mode succeeds when --dry-run is on the line before the first
+# positional word: it needs a task, so -l, -V and the subcommands are not offered.
+function __made_dry_run_mode
+    set -l tokens (commandline -opc)
+    set -e tokens[1]
+    while set -q tokens[1]
+        switch $tokens[1]
+            case -f -file --file
+                set -e tokens[1]
+            case -dry-run --dry-run '-dry-run=*' '--dry-run=*'
+                return 0
+            case '-*'
+            case '*'
+                return 1
+        end
+        set -e tokens[1]
+    end
+    return 1
+end
+
+# __made_mode_start succeeds where -l, -V or a subcommand may come.
+function __made_mode_start
+    __made_task_start; and not __made_dry_run_mode
+end
+
 # __made_list_names runs made --list-names, which gives up parsing after 1.5s;
 # timeout(1), where present, adds a 2s wall-time limit on top.
 function __made_list_names
@@ -124,16 +149,17 @@ end
 complete -c made -f
 complete -c made -n __made_no_positional -s f -l file -r -F -d 'Markdown file to read tasks from'
 complete -c made -n __made_no_positional -l no-chdir -d 'Run the task in the current directory'
+complete -c made -n __made_task_start -l dry-run -d 'Print what the task would run without running it'
 complete -c made -n __made_no_positional -l check -d 'Check the task file for problems'
 complete -c made -n __made_no_positional -l strict -d 'With --check, fail on warnings too'
 complete -c made -n __made_no_positional -l host -d 'With --check, also check that interpreters are on PATH'
-complete -c made -n __made_task_start -s l -l list -d 'List available tasks'
-complete -c made -n __made_task_start -s V -l version -d 'Print version and exit'
+complete -c made -n __made_mode_start -s l -l list -d 'List available tasks'
+complete -c made -n __made_mode_start -s V -l version -d 'Print version and exit'
 complete -c made -n __made_no_positional -s h -l help -d 'Show help'
 complete -c made -n __made_task_start -a '(__made_tasks)'
-complete -c made -n __made_task_start -a init -d 'Create a starter Madefile.md'
-complete -c made -n __made_task_start -a completion -d 'Print a shell completion script'
-complete -c made -n __made_task_start -a self-update -d 'Update made to the latest release'
+complete -c made -n __made_mode_start -a init -d 'Create a starter Madefile.md'
+complete -c made -n __made_mode_start -a completion -d 'Print a shell completion script'
+complete -c made -n __made_mode_start -a self-update -d 'Update made to the latest release'
 complete -c made -n __made_completion_shell -a 'bash zsh fish'
 complete -c made -n __made_after_init -l force -d 'Overwrite an existing Madefile'
 complete -c made -n __made_after_self_update -l dry-run -d 'Print what would happen without changing anything'

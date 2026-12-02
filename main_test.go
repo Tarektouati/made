@@ -176,12 +176,13 @@ func TestFlagErrors(t *testing.T) {
 func TestUsage(t *testing.T) {
 	f := writeRunTasks(t)
 	wantHelp := []string{
-		"Usage: made [-f file] [--no-chdir] [-l] [-V] [task [--] [args...]]",
+		"Usage: made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]",
 		"made [-f file] --check [--strict] [--host]",
 		"made init [--force]",
 		"made completion <bash|zsh|fish>",
 		"-f, --file <file>",
 		"    --no-chdir",
+		"    --dry-run",
 		"    --check",
 		"    --strict",
 		"    --host",
@@ -212,7 +213,7 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("usage has no Options: section\n%s", &stdout)
 	}
 	prev := -1
-	for _, name := range []string{"--file", "--no-chdir", "--check", "--strict", "--host", "--list", "--version", "--help"} {
+	for _, name := range []string{"--file", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--list", "--version", "--help"} {
 		i := strings.Index(opts, name)
 		if i <= prev {
 			t.Errorf("%s at %d in the options list, want it after the previous flag (at %d)\n%s", name, i, prev, opts)
