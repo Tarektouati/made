@@ -11,6 +11,11 @@ func TestDryRunUsageErrors(t *testing.T) {
 	checkRunCases(t, []runCase{
 		{name: "no task", args: []string{"-f", f, "--dry-run"}, wantCode: 2, wantStderr: []string{"made: --dry-run requires a task name\n"}},
 		{name: "with -l", args: []string{"-f", f, "-l", "--dry-run", "hello"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with -l\n"}, notStdout: []string{"Tasks in"}},
+		{name: "with --json", args: []string{"-f", f, "--dry-run", "--json", "hello"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with --json\n"}, notStdout: []string{"argv:", "{"}},
+		{name: "with --format", args: []string{"-f", f, "--format", "json", "--dry-run", "hello"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with --format\n"}, notStdout: []string{"argv:", "{"}},
+		{name: "with --format text", args: []string{"-f", f, "--dry-run", "--format=text", "hello"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with --format\n"}},
+		{name: "with --format github", args: []string{"-f", f, "--dry-run", "--format", "github", "hello"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with --format\n"}},
+		{name: "with --json, no task", args: []string{"-f", f, "--dry-run", "--json"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with --json\n"}},
 		{name: "with -V", args: []string{"--dry-run", "-V"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with -V\n"}, notStdout: []string{"made "}},
 		{name: "with --list-names", args: []string{"-f", f, "--dry-run", "--list-names"}, wantCode: 2, wantStderr: []string{"made: --dry-run cannot be used with --list-names\n"}},
 		{name: "with --check", args: []string{"-f", f, "--check", "--dry-run"}, wantCode: 2, wantStderr: []string{"made: --check does not take --dry-run\n"}},
