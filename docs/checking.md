@@ -20,6 +20,21 @@ can't be combined with `-l` or `-V`, and `--strict` and `--host` need `--check`;
 these exit with `2`. To see the exact command one task would run, use
 [`made --dry-run task`](cli.md#dry-run).
 
+## Output formats
+
+`--format json` (or `--json`) prints the findings as one JSON object, and
+`--format github` prints them as GitHub Actions annotations, which show on the
+file in the run and the pull request:
+
+```yaml
+- name: Check Madefile
+  run: made --check --strict --format github
+```
+
+The exit codes are the same in every format. See
+[Machine-readable output](cli.md#machine-readable-output) for the JSON schema and
+how annotation paths and escaping work.
+
 ## Rules
 
 | Rule | Severity | Reported when |
