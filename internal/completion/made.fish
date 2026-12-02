@@ -21,6 +21,8 @@ function __made_file_args
                     set value $tokens[2]
                 end
                 set -e tokens[1]
+            case -format --format
+                set -e tokens[1]
             case '-f=*' '-file=*' '--file=*'
                 set value (string replace -r '^[^=]*=' '' -- $tokens[1])
             case '-*'
@@ -43,7 +45,7 @@ function __made_positional
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file
+            case -f -file --file -format --format
                 set -e tokens[1]
             case '-*'
             case '*'
@@ -65,7 +67,7 @@ function __made_check_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file
+            case -f -file --file -format --format
                 set -e tokens[1]
             case -check --check -strict --strict -host --host '-check=*' '--check=*' '-strict=*' '--strict=*' '-host=*' '--host=*'
                 return 0
@@ -78,9 +80,30 @@ function __made_check_mode
     return 1
 end
 
-# __made_task_start succeeds where a task name, init, completion or self-update may come.
+# __made_format_mode succeeds when --format or --json is on the line before the first
+# positional word: they describe made's own output, so no task runs.
+function __made_format_mode
+    set -l tokens (commandline -opc)
+    set -e tokens[1]
+    while set -q tokens[1]
+        switch $tokens[1]
+            case -f -file --file
+                set -e tokens[1]
+            case -format --format -json --json '-format=*' '--format=*' '-json=*' '--json=*'
+                return 0
+            case '-*'
+            case '*'
+                return 1
+        end
+        set -e tokens[1]
+    end
+    return 1
+end
+
+# __made_task_start succeeds where a task name or --dry-run may come: not in check
+# mode, and not after --format or --json, which run no task.
 function __made_task_start
-    __made_no_positional; and not __made_check_mode
+    __made_no_positional; and not __made_check_mode; and not __made_format_mode
 end
 
 # __made_dry_run_mode succeeds when --dry-run is on the line before the first
@@ -90,7 +113,7 @@ function __made_dry_run_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file
+            case -f -file --file -format --format
                 set -e tokens[1]
             case -dry-run --dry-run '-dry-run=*' '--dry-run=*'
                 return 0
@@ -103,9 +126,20 @@ function __made_dry_run_mode
     return 1
 end
 
-# __made_mode_start succeeds where -l, -V or a subcommand may come.
+# __made_mode_start succeeds where -V or a subcommand may come: where a task may, but
+# not after --dry-run, which needs a task.
 function __made_mode_start
     __made_task_start; and not __made_dry_run_mode
+end
+
+# __made_list_start succeeds where -l may come: not in check mode or after --dry-run.
+function __made_list_start
+    __made_no_positional; and not __made_check_mode; and not __made_dry_run_mode
+end
+
+# __made_format_start succeeds where --format and --json may come: not after --dry-run.
+function __made_format_start
+    __made_no_positional; and not __made_dry_run_mode
 end
 
 # __made_list_names runs made --list-names, which gives up parsing after 1.5s;
@@ -153,7 +187,9 @@ complete -c made -n __made_task_start -l dry-run -d 'Print what the task would r
 complete -c made -n __made_no_positional -l check -d 'Check the task file for problems'
 complete -c made -n __made_no_positional -l strict -d 'With --check, fail on warnings too'
 complete -c made -n __made_no_positional -l host -d 'With --check, also check that interpreters are on PATH'
-complete -c made -n __made_mode_start -s l -l list -d 'List available tasks'
+complete -c made -n __made_list_start -s l -l list -d 'List available tasks'
+complete -c made -n __made_format_start -l format -x -a 'text\t"Human-readable (default)" json\t"JSON" github\t"GitHub Actions annotations (--check only)"' -d 'Print the list or check results as text, json or github'
+complete -c made -n __made_format_start -l json -d 'Print the list or check results as JSON'
 complete -c made -n __made_mode_start -s V -l version -d 'Print version and exit'
 complete -c made -n __made_no_positional -s h -l help -d 'Show help'
 complete -c made -n __made_task_start -a '(__made_tasks)'
