@@ -30,6 +30,11 @@ On Linux and macOS, CI runs one such step per package group and only Windows run
 `.github/workflows/ci.yml` (and to that step's name). The e2e test
 `TestCIUnixStepsCoverAllPackages` fails when a package from `go list ./...` is in no step.
 
+When you add a flag, a subcommand or a `--format` value, also mention it in the
+agent skill, `internal/skill/SKILL.md`, which `made --skill` prints:
+`TestSkillCoversHelp` fails when `made --help` shows something the skill does not
+name. Add it to the completion scripts in `internal/completion` as well.
+
 `made format` runs `gofmt -w .` and `made lint` runs golangci-lint. `made dist` builds a
 release-style binary into `dist/` for `GOOS`/`GOARCH` (default: this machine), as the CI
 build job does: `GOOS=windows GOARCH=amd64 made dist`. `made vulncheck` runs the

@@ -81,6 +81,7 @@ made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
 made completion <bash|zsh|fish>
 made self-update [vX.Y.Z] [--dry-run]
+made --skill
 ```
 
 | Flag | Default | Description |
@@ -95,6 +96,7 @@ made self-update [vX.Y.Z] [--dry-run]
 | `--format` | `text` | With `-l` or `--check`, print as `text`, `json` (a versioned object; see [Machine-readable output](docs/cli.md#machine-readable-output)), or, with `--check` only, `github` (GitHub Actions annotations) |
 | `--json` | | Shorthand for `--format json` |
 | `-V`, `--version` | | Print the version and exit |
+| `--skill` | | Print an agent skill (`SKILL.md`) that teaches AI coding agents to use `made`, and exit; see [AI agents](#ai-agents) |
 | `-h`, `--help` | | Print usage to stdout and exit |
 | `task` | | Name of the task to run (the H3 heading text) |
 | `args` | | Passed to the task's script as positional parameters |
@@ -103,6 +105,19 @@ Long flags also work with a single dash (`-file`, `-list`).
 
 More: `made init`, `made completion`, `made self-update`, exit codes, passing
 arguments, and the JSON output schema in [docs/cli.md](docs/cli.md).
+
+### AI agents
+
+`made --skill` prints a skill (`SKILL.md`) that teaches AI coding agents the
+Madefile format, the commands to use (`--list --json`, `--dry-run`, `--check`) and
+the trust model. Install it where your agent looks for skills, for example:
+
+```sh
+mkdir -p ~/.claude/skills/made && made --skill > ~/.claude/skills/made/SKILL.md
+```
+
+Its `metadata.version` records the `made` version that printed it; run the command
+again after updating `made`.
 
 ## Supported languages
 
