@@ -29,7 +29,7 @@ func TestRefusesWritableParentMadefile(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	for _, args := range [][]string{{"where"}, {"--list"}, {"--check"}, {"--list-names"}} {
+	for _, args := range [][]string{{"where"}, {"--dry-run", "where"}, {"--list"}, {"--check"}, {"--list-names"}} {
 		stdout, stderr, code := runMade(t, nested, args...)
 		if code != 1 || stdout != "" {
 			t.Errorf("made %v: exit %d, stdout %q; want exit 1 and no output (stderr: %s)", args, code, stdout, stderr)
