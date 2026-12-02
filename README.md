@@ -68,13 +68,14 @@ made hello          # runs the example task from made init
 made -f tasks.md ci  # read tasks from a different file
 made -f README.md ci # …such as your README
 made deploy staging  # pass "staging" to the task as $1
+made --dry-run deploy # show what deploy would run, without running it
 made --version       # print the version
 ```
 
 ## CLI reference
 
 ```
-made [-f file] [--no-chdir] [-l] [-V] [task [--] [args...]]
+made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
 made [-f file] --check [--strict] [--host]
 made init [--force]
 made completion <bash|zsh|fish>
@@ -85,6 +86,7 @@ made self-update [vX.Y.Z] [--dry-run]
 |---|---|---|
 | `-f`, `--file` | nearest `Madefile.md` | Markdown file to read tasks from: any readable file but a directory, including a pipe (`-f <(…)`, `-f /dev/stdin`), whose tasks run in the current directory. Without `-f`, `made` uses the `Madefile.md` in the current directory or the closest parent directory, up to the repository root (or `$HOME` or the filesystem root outside a repository; a parent directory's Madefile must be yours and not writable by others; see [How it works](docs/how-it-works.md)) |
 | `--no-chdir` | | Run the task in the current directory instead of the task file's directory |
+| `--dry-run` | | Print what the task would run (file, directory, interpreter, arguments, script) without running it; see [Dry run](docs/cli.md#dry-run) |
 | `--check` | | Check the task file for problems instead of running a task; see [Checking a Madefile](docs/checking.md) |
 | `--strict` | | With `--check`, fail on warnings too |
 | `--host` | | With `--check`, also check that each task's interpreter is on PATH; see [Checking against this machine](docs/checking.md#checking-against-this-machine) |
