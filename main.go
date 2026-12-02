@@ -28,6 +28,7 @@ import (
 	"text/tabwriter"
 	"time"
 	"unicode"
+	"unicode/utf8"
 
 	"github.com/Tarektouati/made/internal/completion"
 	"github.com/Tarektouati/made/internal/lint"
@@ -202,11 +203,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var check bool
 	var strict bool
 	var host bool
+	var dryRun bool
 	fs := flag.NewFlagSet("made", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // parse errors are reported by flagError
 	fs.StringVar(&file, "file", "", "Markdown file to read tasks from (default: nearest Madefile.md, searched up to the repository root, or $HOME or the filesystem root outside a repository)")
 	fs.StringVar(&file, "f", "", "shorthand for --file")
 	fs.BoolVar(&noChdir, "no-chdir", false, "run the task in the current directory instead of the task file's directory")
+	fs.BoolVar(&dryRun, "dry-run", false, "print what the task would run (file, directory, interpreter, arguments, script) without running it")
 	fs.BoolVar(&check, "check", false, "check the task file for problems instead of running a task")
 	fs.BoolVar(&strict, "strict", false, "with --check, fail on warnings too")
 	fs.BoolVar(&host, "host", false, "with --check, also check that each task's interpreter is on PATH")
@@ -217,7 +220,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// list-names is for the completion scripts and stays out of the usage text.
 	fs.BoolVar(&listNames, "list-names", false, "print task names and descriptions, tab-separated, one per line")
 	printUsage := func(w io.Writer) {
-		fmt.Fprintf(w, "Usage: made [-f file] [--no-chdir] [-l] [-V] [task [--] [args...]]\n")
+		fmt.Fprintf(w, "Usage: made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]\n")
 		fmt.Fprintf(w, "       made [-f file] --check [--strict] [--host]\n")
 		fmt.Fprintf(w, "       made init [--force]\n")
 		fmt.Fprintf(w, "       made completion <%s>\n", strings.Join(completion.Shells, "|"))
@@ -227,7 +230,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(w, "--force overwrites an existing one.\n")
 		fmt.Fprintf(w, "`made completion <shell>` prints a shell completion script.\n")
 		fmt.Fprintf(w, "`made self-update` replaces made with the latest release (or vX.Y.Z).\n")
-		fmt.Fprintf(w, "`made --check` reports problems in the task file without running anything.\n\n")
+		fmt.Fprintf(w, "`made --check` reports problems in the task file without running anything.\n")
+		fmt.Fprintf(w, "`made --dry-run task` shows what the task would run without running it.\n\n")
 		printOptions(w, fs, mainOptions)
 	}
 	// The usage is printed below so that help can go to stdout.
@@ -257,6 +261,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		if f := firstSetFlag(fs, "f", "file", "no-chdir", "check", "strict", "host"); f != "" {
 			fmt.Fprintf(stderr, "made: --check does not take %s\n", f)
+			return 2
+		}
+	}
+
+	// --check, init, completion and self-update refuse --dry-run below, as any flag
+	// they do not take.
+	if dryRun && !check {
+		for _, f := range []struct {
+			set  bool
+			name string
+		}{{list, "-l"}, {showVersion, "-V"}, {listNames, "--list-names"}} {
+			if f.set {
+				fmt.Fprintf(stderr, "made: --dry-run cannot be used with %s\n", f.name)
+				return 2
+			}
+		}
+		if fs.NArg() == 0 {
+			fmt.Fprintln(stderr, "made: --dry-run requires a task name")
 			return 2
 		}
 	}
@@ -346,6 +368,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		if f := firstSetFlag(fs, "f", "file"); f != "" {
 			fmt.Fprintf(stderr, "made: self-update does not take %s\n", f)
+			if dryRun { // self-update's own --dry-run goes after it
+				fmt.Fprintln(stderr, "made: hint: did you mean made self-update --dry-run?")
+			}
 			return 2
 		}
 		return selfUpdate(fs.Args()[1:], stdout, stderr)
@@ -436,25 +461,6 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 1
 	}
 
-	sigs := []os.Signal{syscall.SIGTERM}
-	// Subscribing un-ignores a signal, also for the task, so leave one alone when it is
-	// already ignored: SIGHUP under nohup (otherwise logging out would tear down the
-	// task), SIGINT and SIGQUIT in a background job of a non-interactive shell.
-	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
-		if !signal.Ignored(sig) {
-			sigs = append(sigs, sig)
-		}
-	}
-	// The Go runtime replaces an inherited SIG_IGN for SIGQUIT before main runs, so it
-	// cannot be seen; shells ignore it together with SIGINT, so follow SIGINT.
-	if signal.Ignored(os.Interrupt) {
-		signal.Ignore(syscall.SIGQUIT)
-	} else {
-		sigs = append(sigs, syscall.SIGQUIT)
-	}
-	ctx, force, stop, received := notifySignal(sigs...)
-	defer stop()
-
 	// A pipe or device has no directory of its own (it would be /dev or /dev/fd), so
 	// its tasks run in the current directory.
 	dir := ""
@@ -474,6 +480,34 @@ func run(args []string, stdout, stderr io.Writer) int {
 		taskArgs = taskArgs[1:]
 	}
 
+	if dryRun {
+		// runner.Run builds its process from the same Prepare, so this is what runs.
+		cmd, err := runner.Prepare(task, dir, taskArgs)
+		if err != nil {
+			return reportRunError(stderr, err)
+		}
+		return printDryRun(stdout, stderr, file, task, cmd)
+	}
+
+	sigs := []os.Signal{syscall.SIGTERM}
+	// Subscribing un-ignores a signal, also for the task, so leave one alone when it is
+	// already ignored: SIGHUP under nohup (otherwise logging out would tear down the
+	// task), SIGINT and SIGQUIT in a background job of a non-interactive shell.
+	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
+		if !signal.Ignored(sig) {
+			sigs = append(sigs, sig)
+		}
+	}
+	// The Go runtime replaces an inherited SIG_IGN for SIGQUIT before main runs, so it
+	// cannot be seen; shells ignore it together with SIGINT, so follow SIGINT.
+	if signal.Ignored(os.Interrupt) {
+		signal.Ignore(syscall.SIGQUIT)
+	} else {
+		sigs = append(sigs, syscall.SIGQUIT)
+	}
+	ctx, force, stop, received := notifySignal(sigs...)
+	defer stop()
+
 	runErr := runner.Run(ctx, force, task, dir, taskArgs)
 	// A task that handled Ctrl-C or Ctrl-\ itself and exited reports its own status, as
 	// when run from a shell. Otherwise made was interrupted like a shell would be: 128+n
@@ -489,17 +523,65 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if errors.As(runErr, &exitErr) {
 			return taskExitCode(exitErr)
 		}
-		fmt.Fprintf(stderr, "made: %s\n", escapeErr(runErr))
-		code := 1
-		var interpErr *runner.InterpreterError
-		var argErr *runner.ArgLimitError
-		if errors.As(runErr, &interpErr) {
-			code = interpErr.ExitCode()
-		} else if errors.As(runErr, &argErr) {
-			code = argErr.ExitCode()
-		}
-		return code
+		return reportRunError(stderr, runErr)
 	}
+	return 0
+}
+
+// reportRunError prints an error runner.Run or runner.Prepare returned for a task that
+// did not start and returns made's exit code for it: 127 or 126 for an interpreter that
+// is missing or cannot be executed, 126 for arguments too large to start, otherwise 1.
+func reportRunError(stderr io.Writer, err error) int {
+	fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
+	var interpErr *runner.InterpreterError
+	var argErr *runner.ArgLimitError
+	switch {
+	case errors.As(err, &interpErr):
+		return interpErr.ExitCode()
+	case errors.As(err, &argErr):
+		return argErr.ExitCode()
+	}
+	return 1
+}
+
+// printDryRun prints, for made --dry-run, what running t from file would execute: the
+// file and the task's line, the working directory (the current one when c.Dir is
+// empty), the interpreter, its argv one element per line with the script shown as
+// <script>, and then the script argument itself. Everything is escaped for the
+// terminal (see escapeDisplay); the script keeps its newlines and tabs.
+func printDryRun(stdout, stderr io.Writer, file string, t task.Task, c runner.Command) int {
+	if abs, err := filepath.Abs(file); err == nil {
+		file = abs
+	}
+	dir := c.Dir
+	if dir == "" {
+		wd, err := os.Getwd()
+		if err != nil {
+			fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
+			return 1
+		}
+		dir = wd
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "file:        %s:%d\n", displayPath(file), t.Line)
+	fmt.Fprintf(&b, "task:        %s\n", displayPath(t.Name))
+	fmt.Fprintf(&b, "dir:         %s\n", displayPath(dir))
+	fmt.Fprintf(&b, "interpreter: %s\n", displayPath(c.Path))
+	b.WriteString("argv:\n")
+	for i, a := range c.Args {
+		s := displayPath(a)
+		if i == c.ScriptIndex {
+			s = "<script>"
+		}
+		fmt.Fprintf(&b, "  %s\n", s)
+	}
+	b.WriteString("script:\n")
+	script := escapeScript(c.Args[c.ScriptIndex])
+	b.WriteString(script)
+	if !strings.HasSuffix(script, "\n") {
+		b.WriteString("\n")
+	}
+	_, _ = io.WriteString(stdout, b.String())
 	return 0
 }
 
@@ -1090,6 +1172,47 @@ func escapeDisplay(s string) string {
 	return parser.ReplaceInvisible(b.String(), escapeRune)
 }
 
+// escapeScript is escapeDisplay for a script printed by made --dry-run: newlines and
+// tabs are kept so the script reads as written, and every other control or invisible
+// character (ESC, CR, bidi controls, zero-width space) is shown as an escape. A rune
+// some interpreter ends a line on (see scriptLineBreak) is also followed by a real
+// newline, unless one comes next anyway: python and node run the code after a lone CR
+// in a comment, which must not read as part of the comment.
+func escapeScript(s string) string {
+	var b strings.Builder
+	start := 0
+	for i := 0; i < len(s); {
+		r, n := utf8.DecodeRuneInString(s[i:])
+		next := i + n
+		if r == '\n' || r == '\t' || scriptLineBreak(r) {
+			b.WriteString(escapeDisplay(s[start:i]))
+			if r == '\n' || r == '\t' {
+				b.WriteRune(r)
+			} else {
+				b.WriteString(escapeRune(r))
+				if next < len(s) && s[next] != '\n' {
+					b.WriteByte('\n')
+				}
+			}
+			start = next
+		}
+		i = next
+	}
+	b.WriteString(escapeDisplay(s[start:]))
+	return b.String()
+}
+
+// scriptLineBreak reports whether r, other than LF, ends a line for some interpreter:
+// CR (python, node, ruby), VT and FF, NEL, and the Unicode line and paragraph
+// separators (node).
+func scriptLineBreak(r rune) bool {
+	switch r {
+	case '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
+		return true
+	}
+	return false
+}
+
 // displayPath is escapeDisplay for a path, in double quotes when it is empty or
 // starts or ends with a space, which would otherwise not show in the message.
 func displayPath(p string) string {
@@ -1243,6 +1366,7 @@ type usageOption struct{ short, long, arg string }
 var mainOptions = []usageOption{
 	{short: "f", long: "file", arg: "file"},
 	{long: "no-chdir"},
+	{long: "dry-run"},
 	{long: "check"},
 	{long: "strict"},
 	{long: "host"},

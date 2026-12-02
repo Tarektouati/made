@@ -39,7 +39,7 @@ _made_file_value() {
 
 _made_tasks() {
   local -a __made_fileargs __made_tasks
-  local __made_i __made_line __made_name __made_desc __made_reply
+  local __made_i __made_line __made_name __made_desc __made_reply __made_dryrun=0
   # Forward a -f/--file value typed before the cursor. words holds the text as typed.
   for (( __made_i = 2; __made_i < CURRENT; __made_i++ )); do
     case $words[__made_i] in
@@ -54,6 +54,7 @@ _made_tasks() {
         _made_file_value "${words[__made_i]#*=}"
         __made_fileargs=(-f "$__made_reply")
         ;;
+      (-dry-run|--dry-run|-dry-run=*|--dry-run=*) __made_dryrun=1 ;;
     esac
   done
 
@@ -66,7 +67,8 @@ _made_tasks() {
     __made_desc=${${__made_desc//\\/\\\\}//:/\\:}
     __made_tasks+=("$__made_name${__made_desc:+:$__made_desc}")
   done
-  __made_tasks+=(
+  # --dry-run needs a task, so no subcommands.
+  (( __made_dryrun )) || __made_tasks+=(
     'init:create a starter Madefile.md'
     'completion:print a shell completion script'
     'self-update:update made to the latest release'
@@ -82,10 +84,11 @@ _made() {
   _arguments -C -S -A '-*' \
     '(-f -file --file)'{-f+,-file=,--file=}'[Markdown file to read tasks from]:file:_files' \
     '--no-chdir[run the task in the current directory]' \
-    '(-l --list -V --version 1 *)--check[check the task file for problems]' \
-    '(-l --list -V --version 1 *)--strict[with --check, fail on warnings too]' \
-    '(-l --list -V --version 1 *)--host[with --check, also check that interpreters are on PATH]' \
-    '(-l --list)'{-l,--list}'[list available tasks]' \
+    '(-l --list -V --version --check --strict --host)--dry-run[print what the task would run without running it]' \
+    '(-l --list -V --version --dry-run 1 *)--check[check the task file for problems]' \
+    '(-l --list -V --version --dry-run 1 *)--strict[with --check, fail on warnings too]' \
+    '(-l --list -V --version --dry-run 1 *)--host[with --check, also check that interpreters are on PATH]' \
+    '(-l --list --dry-run)'{-l,--list}'[list available tasks]' \
     '(- *)'{-V,--version}'[print version and exit]' \
     '(- *)'{-h,--help}'[show help]' \
     '1: :->first' \

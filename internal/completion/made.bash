@@ -174,7 +174,7 @@ __made_list_names() {
 _made() {
     local -a __made_words=() __made_fileargs=()
     local __made_cword __made_cur __made_prev
-    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0
+    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0 __made_dryrun=0
     COMPREPLY=()
     __made_split_words
 
@@ -189,6 +189,7 @@ _made() {
                 -check=* | --check=* | -strict=* | --strict=* | -host=* | --host=*)
                 __made_checkmode=1
                 ;;
+            -dry-run | --dry-run | -dry-run=* | --dry-run=*) __made_dryrun=1 ;;
             -f | -file | --file)
                 if ((__made_i + 1 < __made_cword)); then
                     __made_fileargs=(-f "$(__made_file_value "${__made_words[__made_i+1]}")")
@@ -254,8 +255,14 @@ _made() {
         return 0
     fi
 
+    # --dry-run needs a task: no -l, -V or subcommands.
+    if ((__made_dryrun)) && [[ $__made_cur == -* ]]; then
+        COMPREPLY=($(compgen -W "-f --file --no-chdir -h --help" -- "$__made_cur")) || :
+        return 0
+    fi
+
     if [[ $__made_cur == -* ]]; then
-        COMPREPLY=($(compgen -W "-f --file --no-chdir --check --strict --host -l --list -V --version -h --help" -- "$__made_cur")) || :
+        COMPREPLY=($(compgen -W "-f --file --no-chdir --dry-run --check --strict --host -l --list -V --version -h --help" -- "$__made_cur")) || :
         return 0
     fi
 
@@ -270,7 +277,7 @@ _made() {
             __made_quote "$__made_ctx" "${__made_name#"$__made_kept"}"
             COMPREPLY+=("$__made_q")
         fi
-    done < <(__made_list_names ${__made_fileargs[@]+"${__made_fileargs[@]}"} || :; printf '%s\n' init completion self-update)
+    done < <(__made_list_names ${__made_fileargs[@]+"${__made_fileargs[@]}"} || :; ((__made_dryrun)) || printf '%s\n' init completion self-update)
     return 0
 }
 
