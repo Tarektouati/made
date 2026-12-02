@@ -197,31 +197,15 @@ var fallbacks = map[string][]string{"python": {"python"}}
 // as does one containing a NUL byte, which cannot be passed as an argument. On Linux
 // the interpreter is also killed if made itself dies.
 func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, args []string) error {
-	lang := NormalizeLang(t.Lang)
-	in, ok := interpreters[lang]
-	if !ok {
-		return unsupportedError(t)
-	}
-	if EmptyScript(t.Script) {
-		return fmt.Errorf("task %q has an empty code block; nothing to run", t.Name)
-	}
-	if i := strings.IndexByte(t.Script, 0); i >= 0 {
-		return fmt.Errorf("task %q: script contains a NUL byte (line %d of the script)", t.Name, strings.Count(t.Script[:i], "\n")+1)
-	}
-
-	argv := append(slices.Clone(in.opts), in.flag, inlineScript(in, t.Script))
-	argv = append(argv, in.argSep...)
-	argv = append(argv, args...)
-	cands := append([]string{in.cmd}, fallbacks[lang]...)
-	name, path, ok := lookInterpreter(cands)
-	if !ok {
-		return notFoundError(cands, t)
+	c, err := Prepare(t, dir, args)
+	if err != nil {
+		return err
 	}
 	// An absolute path is not looked up again, so exec.ErrDot cannot occur. It is also
 	// argv[0]: given a bare name, bash ($BASH) and python (sys.executable) search PATH
 	// themselves and can find the relative-entry binary made skipped.
-	cmd := exec.CommandContext(ctx, path, argv...)
-	cmd.Dir = dir
+	cmd := exec.CommandContext(ctx, c.Path, c.Args[1:]...)
+	cmd.Dir = c.Dir
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -241,7 +225,7 @@ func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, ar
 			e.Script = e.lim.blamesScript(e.ScriptLen, e.ArgsLen, e.EnvLen)
 			return e
 		}
-		return startError(err, cmd, name, cands, t)
+		return startError(err, cmd, c.Name, c.cands, t)
 	}
 
 	setInterpreter(cmd.Process.Pid, true)
@@ -259,6 +243,53 @@ func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, ar
 		}
 		return tearDown(cmd, td, done, force)
 	}
+}
+
+// Command is what Run executes for a task: the interpreter found on PATH and the exact
+// argument vector it is started with. Run builds its process from a Command and from
+// nothing else, so printing one (made --dry-run) shows what a run would execute.
+type Command struct {
+	Name string // the interpreter candidate found, e.g. "bash" or the "python" fallback
+	Path string // its absolute path
+	// Args is the full argument vector, Args[0] == Path: the interpreter's options, its
+	// inline-script flag, the script (Args[ScriptIndex], with the pad inlineScript may
+	// add), the argument separator and the task's arguments.
+	Args        []string
+	ScriptIndex int
+	Dir         string   // working directory; empty inherits the current one
+	cands       []string // the candidates looked up, for Run's start errors
+}
+
+// Prepare resolves what Run would execute for t in dir with args, without running
+// anything. It returns the errors Run returns before starting a process: an
+// unsupported language, an empty script or one with a NUL byte, and an
+// *InterpreterError for an interpreter that is not on PATH or not executable. Errors
+// the OS only reports when the process starts, such as an *ArgLimitError or a broken
+// #! line, cannot be predicted.
+func Prepare(t task.Task, dir string, args []string) (Command, error) {
+	lang := NormalizeLang(t.Lang)
+	in, ok := interpreters[lang]
+	if !ok {
+		return Command{}, unsupportedError(t)
+	}
+	if EmptyScript(t.Script) {
+		return Command{}, fmt.Errorf("task %q has an empty code block; nothing to run", t.Name)
+	}
+	if i := strings.IndexByte(t.Script, 0); i >= 0 {
+		return Command{}, fmt.Errorf("task %q: script contains a NUL byte (line %d of the script)", t.Name, strings.Count(t.Script[:i], "\n")+1)
+	}
+	cands := append([]string{in.cmd}, fallbacks[lang]...)
+	name, path, ok := lookInterpreter(cands)
+	if !ok {
+		return Command{}, notFoundError(cands, t)
+	}
+	argv := append([]string{path}, in.opts...)
+	argv = append(argv, in.flag)
+	scriptIndex := len(argv)
+	argv = append(argv, inlineScript(in, t.Script))
+	argv = append(argv, in.argSep...)
+	argv = append(argv, args...)
+	return Command{Name: name, Path: path, Args: argv, ScriptIndex: scriptIndex, Dir: dir, cands: cands}, nil
 }
 
 // tearDown stops a cancelled task: SIGTERM, then SIGKILL for whatever outlives the
