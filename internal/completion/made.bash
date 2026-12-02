@@ -174,14 +174,15 @@ __made_list_names() {
 _made() {
     local -a __made_words=() __made_fileargs=()
     local __made_cword __made_cur __made_prev
-    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0 __made_dryrun=0
+    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0 __made_dryrun=0 __made_formatmode=0
     COMPREPLY=()
     __made_split_words
 
-    # Scan the words before the cursor for a -f/--file value, the --check flags and the
-    # first positional word. Go's flag package stops at the first non-flag, like this
-    # loop. __made_split_words has joined "--file=x" back if bash split it on "=". A
-    # separate "=" word was typed with spaces, and Go reads it as the file name.
+    # Scan the words before the cursor for a -f/--file value, the --check, --dry-run
+    # and output format flags, and the first positional word. Go's flag package stops
+    # at the first non-flag, like this loop. __made_split_words has joined "--file=x"
+    # back if bash split it on "=". A separate "=" word was typed with spaces, and Go
+    # reads it as the file name.
     for ((__made_i = 1; __made_i < __made_cword; __made_i++)); do
         __made_w=${__made_words[__made_i]}
         case $__made_w in
@@ -197,6 +198,11 @@ _made() {
                 __made_i=$((__made_i + 1))
                 ;;
             -f=* | -file=* | --file=*) __made_fileargs=(-f "$(__made_file_value "${__made_w#*=}")") ;;
+            -format | --format)
+                __made_formatmode=1
+                __made_i=$((__made_i + 1))
+                ;;
+            -format=* | --format=* | -json | --json | -json=* | --json=*) __made_formatmode=1 ;;
             -*) ;;
             *)
                 __made_first=$__made_w
@@ -243,6 +249,11 @@ _made() {
 
     case $__made_prev in
         -f | -file | --file) return 0 ;; # file names, via complete -o default
+        -format | --format)
+            compopt +o default 2>/dev/null || :
+            COMPREPLY=($(compgen -W "text json github" -- "$__made_cur")) || :
+            return 0
+            ;;
     esac
 
     # --check takes no task, and --strict and --host need --check: offer only the
@@ -250,7 +261,16 @@ _made() {
     if ((__made_checkmode)); then
         compopt +o default 2>/dev/null || :
         if [[ $__made_cur == -* ]]; then
-            COMPREPLY=($(compgen -W "-f --file --no-chdir --check --strict --host -h --help" -- "$__made_cur")) || :
+            COMPREPLY=($(compgen -W "-f --file --no-chdir --check --strict --host --format --json -h --help" -- "$__made_cur")) || :
+        fi
+        return 0
+    fi
+
+    # --format and --json describe made's own output, so no task runs: offer only flags.
+    if ((__made_formatmode)); then
+        compopt +o default 2>/dev/null || :
+        if [[ $__made_cur == -* ]]; then
+            COMPREPLY=($(compgen -W "-f --file --no-chdir --check --strict --host -l --list --format --json -h --help" -- "$__made_cur")) || :
         fi
         return 0
     fi
@@ -262,7 +282,7 @@ _made() {
     fi
 
     if [[ $__made_cur == -* ]]; then
-        COMPREPLY=($(compgen -W "-f --file --no-chdir --dry-run --check --strict --host -l --list -V --version -h --help" -- "$__made_cur")) || :
+        COMPREPLY=($(compgen -W "-f --file --no-chdir --dry-run --check --strict --host -l --list --format --json -V --version -h --help" -- "$__made_cur")) || :
         return 0
     fi
 
