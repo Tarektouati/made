@@ -1067,6 +1067,19 @@ func TestVersionFlag(t *testing.T) {
 	}
 }
 
+// TestSkillFlag checks that the built binary prints the agent skill with no task
+// file, and nothing on stderr, so `made --skill > SKILL.md` writes only the skill.
+func TestSkillFlag(t *testing.T) {
+	dir := t.TempDir() // empty: no Madefile
+	stdout, stderr, code := runMade(t, dir, "--skill")
+	if code != 0 || stderr != "" {
+		t.Fatalf("made --skill exit = %d, stderr %q; want 0 and empty", code, stderr)
+	}
+	if !strings.HasPrefix(stdout, "---\nname: made\n") || !strings.Contains(stdout, "\nmetadata:\n  version: \"") {
+		t.Errorf("made --skill stdout does not start with the skill frontmatter:\n%.300s", stdout)
+	}
+}
+
 // TestSIGHUPIgnoredKeepsTask checks that made started with SIGHUP ignored, as under
 // nohup, does not subscribe to it: a hangup must leave the task running to the end.
 func TestSIGHUPIgnoredKeepsTask(t *testing.T) {

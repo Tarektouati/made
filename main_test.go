@@ -182,6 +182,7 @@ func TestUsage(t *testing.T) {
 		"made [-f file] --check [--strict] [--host] [--format <text|json|github>]",
 		"made init [--force]",
 		"made completion <bash|zsh|fish>",
+		"made --skill",
 		"-f, --file <file>",
 		"    --no-chdir",
 		"    --dry-run",
@@ -192,9 +193,10 @@ func TestUsage(t *testing.T) {
 		"    --format <format>",
 		"    --json",
 		"-V, --version",
+		"    --skill",
 		"-h, --help",
 	}
-	notHelp := []string{"list-names", "\n  -file", "\n  -list", "\n  -version", "\n  -no-chdir", "\n  -format", "\n  -json"}
+	notHelp := []string{"list-names", "\n  -file", "\n  -list", "\n  -version", "\n  -no-chdir", "\n  -format", "\n  -json", "\n  -skill"}
 
 	var cases []runCase
 	for _, arg := range []string{"-h", "--help", "-help"} {
@@ -217,7 +219,7 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("usage has no Options: section\n%s", &stdout)
 	}
 	prev := -1
-	for _, name := range []string{"--file", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--list", "--format", "--json", "--version", "--help"} {
+	for _, name := range []string{"--file", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--list", "--format", "--json", "--version", "--skill", "--help"} {
 		i := strings.Index(opts, name)
 		if i <= prev {
 			t.Errorf("%s at %d in the options list, want it after the previous flag (at %d)\n%s", name, i, prev, opts)
