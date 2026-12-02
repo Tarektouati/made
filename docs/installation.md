@@ -165,6 +165,9 @@ completions for bash, zsh, and fish automatically. Otherwise, load the script th
 
 Release archives also include the scripts, in `completions/`.
 
+`made --skill` is offered too; it prints an agent skill rather than completing
+anything (see [`made --skill`](cli.md#made---skill)).
+
 For the `-f` value, bash and zsh remove its quoting and expand a leading `~`, `$NAME`
 or `${NAME}` (not inside single quotes); fish 4 expands it the way fish would for a
 run, and older fish removes its quoting and expands only a leading `~`. Completion

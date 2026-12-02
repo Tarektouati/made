@@ -12,6 +12,7 @@ made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
 made completion <bash|zsh|fish>
 made self-update [vX.Y.Z] [--dry-run]
+made --skill
 ```
 
 | Flag | Default | Description |
@@ -26,6 +27,7 @@ made self-update [vX.Y.Z] [--dry-run]
 | `--format` | `text` | With `-l` or `--check`, print as `text`, `json` (a versioned object; see [Machine-readable output](#machine-readable-output)), or, with `--check` only, `github` (GitHub Actions annotations) |
 | `--json` | | Shorthand for `--format json` |
 | `-V`, `--version` | | Print the version and exit |
+| `--skill` | | Print an agent skill (`SKILL.md`) that teaches AI coding agents to use `made`, and exit; see [`made --skill`](#made---skill) |
 | `-h`, `--help` | | Print usage to stdout and exit |
 | `task` | | Name of the task to run (the H3 heading text) |
 | `args` | | Passed to the task's script as positional parameters |
@@ -87,6 +89,24 @@ task named `update` still runs). See [Updating](installation.md#updating) for de
 | `2` | Usage error: an unknown flag, more than one version, or a version that is not a release `vX.Y.Z` |
 | `3` | This install is managed elsewhere (Homebrew, `go install`), is a development build, or has no release archive (Windows); the command to use is printed |
 | `4` | The binary's directory is not writable; run `sudo made self-update` or reinstall with `install.sh` |
+
+### `made --skill`
+
+`made --skill` prints an agent skill on stdout and exits with `0`: a `SKILL.md`
+that teaches AI coding agents the Madefile format, the fence languages, the
+commands to use (`--list --json`, `--dry-run`, `--check --format json`) and the
+trust model. Save it where your agent loads skills, for example
+`made --skill > ~/.claude/skills/made/SKILL.md`. The frontmatter names the skill
+`made`, says when an agent should use it, and records the `made` version that
+printed it in `metadata.version` (`dev` for a development build), so you can tell
+a stale copy from `made --version`.
+
+Like `--version`, it reads no task file, so it works in any directory, never
+refuses a parent directory's Madefile, and shows no new-version notice. It takes
+no other flags and no arguments; these exit with `2`. If stdout can't be
+written (a full disk, for example), it prints `made: writing skill: <error>` and
+exits with `1`, so a truncated copy is not mistaken for a whole one. After a task name,
+`--skill` is passed to the task like any other argument.
 
 ## Listing and exit codes
 
@@ -342,7 +362,7 @@ long enough for the request to finish (typically well under a second); a task
 usually does. Being offline, DNS or proxy failures and rate limits are silent.
 
 There is no notice, and no request, for `--list-names`, `completion`, `init`,
-`--check`, `-V`/`--version`, `self-update` or `--help`; when stdout or stderr is
+`--check`, `-V`/`--version`, `--skill`, `self-update` or `--help`; when stdout or stderr is
 not a terminal (piped or redirected); when `CI` is set; for development builds
 and pseudo-versions; and when the latest release is a pre-release. See
 [Updating](installation.md#new-version-notice) for what is sent.
