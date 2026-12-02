@@ -76,7 +76,8 @@ made --version       # print the version
 
 ```
 made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
-made [-f file] --check [--strict] [--host]
+made [-f file] -l [--json]
+made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
 made completion <bash|zsh|fish>
 made self-update [vX.Y.Z] [--dry-run]
@@ -91,6 +92,8 @@ made self-update [vX.Y.Z] [--dry-run]
 | `--strict` | | With `--check`, fail on warnings too |
 | `--host` | | With `--check`, also check that each task's interpreter is on PATH; see [Checking against this machine](docs/checking.md#checking-against-this-machine) |
 | `-l`, `--list` | | List available tasks and exit |
+| `--format` | `text` | With `-l` or `--check`, print as `text`, `json` (a versioned object; see [Machine-readable output](docs/cli.md#machine-readable-output)), or, with `--check` only, `github` (GitHub Actions annotations) |
+| `--json` | | Shorthand for `--format json` |
 | `-V`, `--version` | | Print the version and exit |
 | `-h`, `--help` | | Print usage to stdout and exit |
 | `task` | | Name of the task to run (the H3 heading text) |
@@ -98,8 +101,8 @@ made self-update [vX.Y.Z] [--dry-run]
 
 Long flags also work with a single dash (`-file`, `-list`).
 
-More: `made init`, `made completion`, `made self-update`, exit codes, and passing
-arguments in [docs/cli.md](docs/cli.md).
+More: `made init`, `made completion`, `made self-update`, exit codes, passing
+arguments, and the JSON output schema in [docs/cli.md](docs/cli.md).
 
 ## Supported languages
 

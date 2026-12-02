@@ -1,13 +1,14 @@
 # CLI reference
 
-The full command-line reference: flags, subcommands, exit codes, how arguments
-reach a task, the new-version notice, and environment variables. [← Back to README](../README.md)
+The full command-line reference: flags, subcommands, exit codes, machine-readable
+output, how arguments reach a task, the new-version notice, and environment variables. [← Back to README](../README.md)
 
 ## Synopsis
 
 ```
 made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
-made [-f file] --check [--strict] [--host]
+made [-f file] -l [--json]
+made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
 made completion <bash|zsh|fish>
 made self-update [vX.Y.Z] [--dry-run]
@@ -22,6 +23,8 @@ made self-update [vX.Y.Z] [--dry-run]
 | `--strict` | | With `--check`, fail on warnings too |
 | `--host` | | With `--check`, also check that each task's interpreter is on PATH; see [Checking against this machine](checking.md#checking-against-this-machine) |
 | `-l`, `--list` | | List available tasks and exit |
+| `--format` | `text` | With `-l` or `--check`, print as `text`, `json` (a versioned object; see [Machine-readable output](#machine-readable-output)), or, with `--check` only, `github` (GitHub Actions annotations) |
+| `--json` | | Shorthand for `--format json` |
 | `-V`, `--version` | | Print the version and exit |
 | `-h`, `--help` | | Print usage to stdout and exit |
 | `task` | | Name of the task to run (the H3 heading text) |
@@ -159,12 +162,133 @@ the dry run exactly like a real run, with the same message and no command printe
 an unknown task exits with `1` and lists the tasks, a missing interpreter with `127`, one that is not
 executable with `126`, and an unsupported language, an empty script or one with a
 NUL byte with `1`. `--dry-run` needs a task name and can't be combined with `-l`,
-`-V`, `--check`, or `init`, `completion` and `self-update`; these exit with `2`.
+`--format` or `--json`, `-V`, `--check`, or `init`, `completion` and `self-update`;
+these exit with `2`.
 
 A dry run cannot see everything that happens when the task starts: `PATH` or the
 interpreter can change in between, an interpreter whose `#!` line is broken still
 fails, and a script or arguments too large for the OS (exit `126`, see
 [How it works](how-it-works.md)) are only refused by the real run.
+
+## Machine-readable output
+
+For editors, scripts, CI and agents, `made -l` and `made --check` can print a
+stable format instead of the text meant for people. Choose it with
+`--format text|json|github`; `--json` is shorthand for `--format json`. `text` is
+the default.
+
+```sh
+made -l --json | jq -r '.tasks[].name'
+made --check --format json
+made --check --format github   # in a GitHub Actions step
+```
+
+The flags only change what `made` prints on stdout; exit codes stay as they
+are. `--format` with no task lists, like plain `made`, so `made --json` works too.
+These exit with `2`:
+
+- an unknown `--format` value;
+- `--json` together with a `--format` other than `json`;
+- `--format github` without `--check`;
+- `--format` or `--json` with a task to run (also with `--dry-run`), `--list-names` or `-V`;
+- `--format` or `--json` with `init`, `completion` or `self-update`.
+
+### JSON
+
+The output is one JSON object on one line, ending with a newline. `made -l --json`:
+
+```json
+{"version":1,"file":"Madefile.md","tasks":[{"name":"build","description":"Compiles all packages.","language":"bash","line":4}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `version` | Schema version, `1` |
+| `file` | The task file, as `made` resolved it: a bare name in the current directory, the full path of a parent directory's Madefile, or the `-f` value as given |
+| `tasks` | The tasks `made -l` lists, in file order; `[]` when there are none. Not all of them can be run by name; see below |
+| `tasks[].name` | The task name, as you type it to run the task |
+| `tasks[].description` | The text between the heading and the code block, newlines kept; `""` if there is none |
+| `tasks[].language` | The code fence language as written (`bash`, `python`, …) |
+| `tasks[].line` | The 1-based line of the task's heading |
+
+To run a listed task, pass its `name` after `--`: `made -- <name> [args...]`.
+The `--` lets a name that starts with `-` run too, which `made <name>` would read
+as a flag. The list also holds tasks that can't be run by name:
+
+- a task named `init`, `completion` or `self-update`: `made init`, and also
+  `made -- init`, run the subcommand instead;
+- a task whose `language` is not one of the [supported languages](languages.md),
+  or whose code block is empty: running it fails with exit `1`.
+
+`made --check` reports all of these (see [Rules](checking.md#rules)). A field
+such as `runnable` may be added within `version` 1 to mark them.
+
+`made --check --format json`:
+
+```json
+{"version":1,"file":"Madefile.md","errors":1,"warnings":0,"diagnostics":[{"line":12,"severity":"error","rule":"duplicate-task","message":"\"build\" already defined at line 4"}]}
+```
+
+| Field | Meaning |
+|---|---|
+| `version`, `file` | As for `-l` |
+| `errors`, `warnings` | How many diagnostics have each severity |
+| `diagnostics` | The findings, sorted by line; `[]` for a clean file, which still prints the object |
+| `diagnostics[].line` | The 1-based line, or `0` for a finding about the whole file (`file-too-large`, `parse-timeout`) |
+| `diagnostics[].severity` | `error` or `warning` |
+| `diagnostics[].rule` | The rule name; see [Rules](checking.md#rules) |
+| `diagnostics[].message` | The message, as the text format prints it after the rule |
+
+Within `version` 1, fields may be added but are never removed, renamed or given a
+new meaning, so ignore fields you don't know. A change that breaks this raises
+`version`. The task's script is not part of the output.
+
+Strings are the values `made` parsed, not the text shown in a terminal: JSON
+escapes control characters, but a name or description may still hold invisible
+or bidirectional Unicode characters. Sanitise them before you show them to
+someone.
+
+Strings are UTF-8. Bytes in the task file that are not valid UTF-8 come out as
+U+FFFD (`�`) in names, descriptions and messages. A name listed that way still
+runs its task, because `made` makes the same replacement in the name it is given.
+
+### GitHub Actions annotations
+
+`made --check --format github` prints one
+[workflow command](https://docs.github.com/en/actions/reference/workflows-and-actions/workflow-commands)
+per finding, so each one shows up as an annotation on the file in the run and
+the pull request. The usual summary line follows. A clean file prints nothing.
+
+```
+::error file=Madefile.md,line=12,title=made%3A duplicate-task::"build" already defined at line 4
+::warning file=Madefile.md,line=20,title=made%3A extra-code-block::ignored: task "test" runs only its first code block (line 16)
+2 problems (1 error, 1 warning)
+```
+
+- `error` findings print as `::error`, `warning` findings as `::warning`.
+  `--strict` changes only the exit code.
+- `file` is relative to `$GITHUB_WORKSPACE` when the task file is inside it, so
+  annotations land on the right file even when `made` runs in a subdirectory.
+  Otherwise it is the path as resolved.
+- `line` is left out for a finding about the whole file.
+- GitHub shows at most
+  [10 error and 10 warning annotations per step](https://docs.github.com/en/rest/checks/runs)
+  and drops the rest. The summary line still counts every finding; run
+  `made --check` without `--format` to see them all.
+- Values are escaped as the GitHub Actions toolkit does: `%`, CR and LF in the
+  message, and also `:` and `,` in `file` and `title`. A Madefile therefore
+  cannot end an annotation early or inject a workflow command of its own.
+
+### Errors
+
+When `made` cannot get as far as listing or checking, for example with no
+Madefile, a file it can't read, a parent directory's Madefile it refuses, or a
+Madefile `-l` can't parse, it prints the usual message on stderr, prints nothing
+on stdout, and exits as it would with `text`. Check the exit code before you
+parse stdout. Warnings such as a task defined twice also stay on stderr, so
+stdout holds only the JSON or the annotations. Problems `--check` itself reports
+(`file-too-large`, `parse-timeout`, `nesting-too-deep`) come out in the chosen
+format.
 
 ## Passing arguments
 
