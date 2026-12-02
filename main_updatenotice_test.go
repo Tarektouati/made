@@ -237,6 +237,7 @@ func TestUpdateNoticeExcludedCommands(t *testing.T) {
 		{name: "check", args: []string{"-f", f, "--check"}},
 		{name: "-V", args: []string{"-V"}},
 		{name: "--version", args: []string{"--version"}},
+		{name: "--skill", args: []string{"--skill"}},
 		{name: "help", args: []string{"-h"}},
 		{name: "bad flag", args: []string{"-bogus"}},
 		{name: "self-update", args: []string{"self-update", "--dry-run"}, requests: true},

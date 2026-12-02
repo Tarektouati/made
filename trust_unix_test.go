@@ -357,6 +357,8 @@ func TestRunRefusesUntrustedParentMadefile(t *testing.T) {
 		{name: "list", args: []string{"--list"}, wantCode: 1, wantStderr: refusal, notStdout: []string{"touch"}},
 		{name: "check", args: []string{"--check"}, wantCode: 1, wantStderr: refusal},
 		{name: "list-names", args: []string{"--list-names"}, wantCode: 1, notStdout: []string{"touch"}},
+		// --skill reads no task file, so the refused one does not stop it.
+		{name: "skill", args: []string{"--skill"}, wantStdout: []string{"name: made"}, notStderr: []string{"refusing"}},
 	})
 	if _, err := os.Stat(marker); err == nil {
 		t.Error("the refused task ran")
