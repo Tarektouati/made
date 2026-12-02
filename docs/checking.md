@@ -17,7 +17,8 @@ A clean file prints nothing. `made --check` exits with `1` if there is any error
 or with `--strict` any warning, and `0` otherwise. A file that can't be read is
 reported on stderr like any other run (exit `1`). `--check` takes no task name and
 can't be combined with `-l` or `-V`, and `--strict` and `--host` need `--check`;
-these exit with `2`.
+these exit with `2`. To see the exact command one task would run, use
+[`made --dry-run task`](cli.md#dry-run).
 
 ## Rules
 

@@ -130,7 +130,8 @@ made: hint: if you trust it, make it yours and not writable by others (chmod go-
 
 Tab completion shows no tasks in that case. A Madefile in the current directory
 and a file given with `-f` are never checked, so `-f` is the way to run a parent
-Madefile you trust as it is. If your umask is `002` (group-writable files by
+Madefile you trust as it is; `made --dry-run task` shows first what a task would
+run (see [Dry run](cli.md#dry-run)). If your umask is `002` (group-writable files by
 default), run `chmod g-w` on the Madefile and its directory, or use `-f`. Windows
 has no such check.
 

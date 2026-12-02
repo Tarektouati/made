@@ -6,7 +6,7 @@ reach a task, the new-version notice, and environment variables. [← Back to RE
 ## Synopsis
 
 ```
-made [-f file] [--no-chdir] [-l] [-V] [task [--] [args...]]
+made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
 made [-f file] --check [--strict] [--host]
 made init [--force]
 made completion <bash|zsh|fish>
@@ -17,6 +17,7 @@ made self-update [vX.Y.Z] [--dry-run]
 |---|---|---|
 | `-f`, `--file` | nearest `Madefile.md` | Markdown file to read tasks from: any readable file but a directory, including a pipe (`-f <(…)`, `-f /dev/stdin`), whose tasks run in the current directory. Without `-f`, `made` uses the `Madefile.md` in the current directory or the closest parent directory, up to the repository root (or `$HOME` or the filesystem root outside a repository; a parent directory's Madefile must be yours and not writable by others; see [How it works](how-it-works.md)) |
 | `--no-chdir` | | Run the task in the current directory instead of the task file's directory |
+| `--dry-run` | | Print what the task would run (file, directory, interpreter, arguments, script) without running it; see [Dry run](#dry-run) |
 | `--check` | | Check the task file for problems instead of running a task; see [Checking a Madefile](checking.md) |
 | `--strict` | | With `--check`, fail on warnings too |
 | `--host` | | With `--check`, also check that each task's interpreter is on PATH; see [Checking against this machine](checking.md#checking-against-this-machine) |
@@ -90,7 +91,7 @@ Running `made` with no task lists the tasks, same as `--list`. When a task runs,
 `made` exits with the script's exit code, so it composes with `&&`, CI steps, and
 git hooks (see [Pre-commit and prek](pre-commit.md)). A task killed by signal
 n makes `made` exit with `128+n`, as shells report it: `137` for `kill -9`, `141` for
-`SIGPIPE` (e.g. `made task | head -1`). An unknown task prints an error and the task list, and exits with `1`. A Madefile found in a parent directory that someone else owns or could change is refused with `1` (see [How it works](how-it-works.md)). A task whose code block is empty or blank exits with `1` without running anything. If the task's interpreter can't be started, `made` exits with `127` (not on `PATH`) or `126` (found but not executable); see [Supported languages](languages.md). It also exits with `126` when the OS refuses to start the task because the script, or the task's arguments plus environment, are too large; see [How it works](how-it-works.md).
+`SIGPIPE` (e.g. `made task | head -1`). An unknown task prints an error and the task list, and exits with `1`. `--dry-run` exits like a run that could not start the task, and `0` otherwise (see [Dry run](#dry-run)). A Madefile found in a parent directory that someone else owns or could change is refused with `1` (see [How it works](how-it-works.md)). A task whose code block is empty or blank exits with `1` without running anything. If the task's interpreter can't be started, `made` exits with `127` (not on `PATH`) or `126` (found but not executable); see [Supported languages](languages.md). It also exits with `126` when the OS refuses to start the task because the script, or the task's arguments plus environment, are too large; see [How it works](how-it-works.md).
 `-l`/`--list` always lists and ignores any task name after it, even an unknown one:
 `made -l build` lists the tasks without running `build`.
 
@@ -110,6 +111,60 @@ names line up. An emoji sequence (a ZWJ sequence such as 👨‍👩‍👧, a s
 flag) counts as one two-cell emoji, the way terminals that cluster graphemes draw it
 (iTerm2, Terminal.app, Ghostty, WezTerm, kitty). Terminals that draw each code point
 separately, and ambiguous-width characters, may still be off.
+
+## Dry run
+
+`made --dry-run task [args...]` shows what `made task [args...]` would run, without
+running it: the task file and the task's line, the working directory, the
+interpreter's absolute path, the full argument vector one element per line, and the
+script. It reads the task file exactly like a run, so `-f`, `--no-chdir`, the task's
+arguments and the [parent Madefile check](how-it-works.md) all apply, and the
+command it prints is built by the same code that starts the real one.
+
+```
+$ made --dry-run deploy production
+file:        /home/me/project/Madefile.md:12
+task:        deploy
+dir:         /home/me/project
+interpreter: /usr/bin/bash
+argv:
+  /usr/bin/bash
+  -e
+  -o
+  pipefail
+  -c
+  <script>
+  made
+  production
+script:
+env="${1:-staging}"
+echo "deploying to $env"
+```
+
+The script argument is shown as `<script>` in the list and in full after `script:`,
+including the space `made` adds before a script that starts with `-` or `+`. The
+output is escaped for the terminal: newlines and tabs in the script are kept, but
+control characters (an `ESC` sequence, a carriage return) and invisible ones (bidi
+controls, zero-width spaces) are shown as escapes such as `\x1b`, `\r` or `\u202e`.
+A character that an interpreter may take as the end of a line (a lone carriage return,
+which Python and Node do, a vertical tab, a form feed, `U+0085`, `U+2028` or
+`U+2029`) is shown escaped and followed by a line break, so code after it, for
+example after `\r` in a comment, appears on its own line rather than looking like
+part of the comment. An empty argument is shown as `""`, and one
+that starts or ends with a space is put in double quotes. A task file read from a
+pipe, or `--no-chdir`, shows the current directory.
+
+`--dry-run` exits with `0` when the task would start. A task that could not fails
+the dry run exactly like a real run, with the same message and no command printed:
+an unknown task exits with `1` and lists the tasks, a missing interpreter with `127`, one that is not
+executable with `126`, and an unsupported language, an empty script or one with a
+NUL byte with `1`. `--dry-run` needs a task name and can't be combined with `-l`,
+`-V`, `--check`, or `init`, `completion` and `self-update`; these exit with `2`.
+
+A dry run cannot see everything that happens when the task starts: `PATH` or the
+interpreter can change in between, an interpreter whose `#!` line is broken still
+fails, and a script or arguments too large for the OS (exit `126`, see
+[How it works](how-it-works.md)) are only refused by the real run.
 
 ## Passing arguments
 
