@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
@@ -889,6 +890,62 @@ func TestCheckReportsProblems(t *testing.T) {
 	clean := writeTasks(t, "Madefile.md", "### ok\n```bash\necho ok\n```\n")
 	if stdout, stderr, code := runMade(t, clean, "--check", "--strict"); code != 0 || stdout != "" || stderr != "" {
 		t.Errorf("clean file: exit = %d, stdout = %q, stderr = %q; want 0 and no output", code, stdout, stderr)
+	}
+}
+
+// TestMachineReadableOutput runs the built binary with each --format: the JSON
+// decodes, and github lines are workflow commands with the path relative to the
+// workspace. Exit codes match the text format.
+func TestMachineReadableOutput(t *testing.T) {
+	dir := writeTasks(t, "Madefile.md", "### say-hello\nGreets.\n```bash\necho hi\n```\n### data\n```yaml\nk: v\n```\n")
+
+	stdout, stderr, code := runMade(t, dir, "-l", "--json")
+	var list struct {
+		Version int    `json:"version"`
+		File    string `json:"file"`
+		Tasks   []struct {
+			Name, Description, Language string
+			Line                        int
+		} `json:"tasks"`
+	}
+	if code != 0 || stderr != "" {
+		t.Fatalf("-l --json: exit = %d, stderr = %q", code, stderr)
+	}
+	if err := json.Unmarshal([]byte(stdout), &list); err != nil {
+		t.Fatalf("-l --json: %v in %q", err, stdout)
+	}
+	if list.Version != 1 || list.File != "Madefile.md" || len(list.Tasks) != 2 ||
+		list.Tasks[0].Name != "say-hello" || list.Tasks[0].Description != "Greets." || list.Tasks[0].Language != "bash" || list.Tasks[0].Line != 1 {
+		t.Errorf("-l --json = %+v", list)
+	}
+
+	stdout, stderr, code = runMade(t, dir, "--check", "--format", "json")
+	var check struct {
+		Version, Errors, Warnings int
+		Diagnostics               []struct {
+			Line                    int
+			Severity, Rule, Message string
+		}
+	}
+	if code != 1 || stderr != "" {
+		t.Fatalf("--check --format json: exit = %d, stderr = %q, want 1", code, stderr)
+	}
+	if err := json.Unmarshal([]byte(stdout), &check); err != nil {
+		t.Fatalf("--check --format json: %v in %q", err, stdout)
+	}
+	if check.Version != 1 || check.Errors != 1 || len(check.Diagnostics) != 1 || check.Diagnostics[0].Rule != "unsupported-language" || check.Diagnostics[0].Line != 7 {
+		t.Errorf("--check --format json = %+v", check)
+	}
+
+	stdout, stderr, code = runMadeEnv(t, filepath.Dir(dir), []string{"GITHUB_WORKSPACE=" + filepath.Dir(dir)},
+		"--check", "--format", "github", "-f", filepath.Join(filepath.Base(dir), "Madefile.md"))
+	want := "::error file=" + filepath.Base(dir) + "/Madefile.md,line=7,title=made%3A unsupported-language::task \"data\" uses \"yaml\""
+	if code != 1 || stderr != "" || !strings.HasPrefix(stdout, want) || !strings.HasSuffix(stdout, "\n1 problem (1 error, 0 warnings)\n") {
+		t.Errorf("--check --format github: exit = %d, stdout = %q, stderr = %q; want 1 and stdout starting %q", code, stdout, stderr, want)
+	}
+
+	if _, stderr, code = runMade(t, dir, "--json", "say-hello"); code != 2 || !strings.Contains(stderr, "--json cannot be used when running a task") {
+		t.Errorf("--json say-hello: exit = %d, stderr = %q; want 2", code, stderr)
 	}
 }
 

@@ -2,6 +2,7 @@ package main
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -177,7 +178,8 @@ func TestUsage(t *testing.T) {
 	f := writeRunTasks(t)
 	wantHelp := []string{
 		"Usage: made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]",
-		"made [-f file] --check [--strict] [--host]",
+		"made [-f file] -l [--json]",
+		"made [-f file] --check [--strict] [--host] [--format <text|json|github>]",
 		"made init [--force]",
 		"made completion <bash|zsh|fish>",
 		"-f, --file <file>",
@@ -187,10 +189,12 @@ func TestUsage(t *testing.T) {
 		"    --strict",
 		"    --host",
 		"-l, --list",
+		"    --format <format>",
+		"    --json",
 		"-V, --version",
 		"-h, --help",
 	}
-	notHelp := []string{"list-names", "\n  -file", "\n  -list", "\n  -version", "\n  -no-chdir"}
+	notHelp := []string{"list-names", "\n  -file", "\n  -list", "\n  -version", "\n  -no-chdir", "\n  -format", "\n  -json"}
 
 	var cases []runCase
 	for _, arg := range []string{"-h", "--help", "-help"} {
@@ -213,7 +217,7 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("usage has no Options: section\n%s", &stdout)
 	}
 	prev := -1
-	for _, name := range []string{"--file", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--list", "--version", "--help"} {
+	for _, name := range []string{"--file", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--list", "--format", "--json", "--version", "--help"} {
 		i := strings.Index(opts, name)
 		if i <= prev {
 			t.Errorf("%s at %d in the options list, want it after the previous flag (at %d)\n%s", name, i, prev, opts)
@@ -2155,4 +2159,205 @@ func TestReadLimited(t *testing.T) {
 	if b, err := readLimited(atCap, "x.md"); err != nil || len(b) != maxMadefileBytes {
 		t.Errorf("readLimited(at cap) = %d bytes, %v; want %d bytes, nil", len(b), err, maxMadefileBytes)
 	}
+}
+
+// jsonQuote returns s as a JSON string, for expected output that holds a path
+// (backslashes on Windows are escaped in JSON).
+func jsonQuote(t *testing.T, s string) string {
+	t.Helper()
+	b, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(b)
+}
+
+func TestListJSON(t *testing.T) {
+	f := writeRunTasks(t)
+	dup := writeTemp(t, "dup.md", "### a\nFirst.\n```sh\nx\n```\n### a\n```sh\ny\n```\n")
+	empty := writeTemp(t, "empty.md", "# Nothing here\n")
+	want := `{"version":1,"file":` + jsonQuote(t, f) + `,"tasks":[` +
+		`{"name":"hello","description":"Say hello.","language":"bash","line":3},` +
+		`{"name":"check","description":"","language":"bash","line":9},` +
+		`{"name":"checkdash","description":"","language":"bash","line":14}]}` + "\n"
+	for _, args := range [][]string{
+		{"-l", "--json", "-f", f},
+		{"--json", "-f", f},
+		{"--list", "--format", "json", "-f", f},
+		{"--format=json", "--json", "-l", "-f", f},
+		{"-l", "--json", "-f", f, "hello"}, // -l ignores a task name
+		{"--no-chdir", "-l", "--json", "-f", f},
+	} {
+		var stdout, stderr bytes.Buffer
+		if code := run(args, &stdout, &stderr); code != 0 || stdout.String() != want || stderr.Len() != 0 {
+			t.Errorf("run(%q) = %d\nstdout: %s\nwant:   %s\nstderr: %s", args, code, &stdout, want, &stderr)
+		}
+	}
+	checkRunCases(t, []runCase{
+		{name: "text explicit", args: []string{"-l", "--format", "text", "-f", f}, wantStdout: []string{"Tasks in ", "  hello      Say hello."}, notStdout: []string{"{"}},
+		{name: "duplicate", args: []string{"--json", "-f", dup},
+			wantStdout: []string{`"tasks":[{"name":"a","description":"First.","language":"sh","line":1}]}`},
+			wantStderr: []string{`made: task "a" is defined again at line 6`}},
+		{name: "no tasks", args: []string{"--json", "-f", empty},
+			wantStdout: []string{`{"version":1,"file":` + jsonQuote(t, empty) + `,"tasks":[]}`},
+			wantStderr: []string{"made: no tasks found in "}},
+		{name: "missing file", args: []string{"--json", "-f", filepath.Join(t.TempDir(), "none.md")}, wantCode: 1,
+			wantStderr: []string{"made: cannot read "}, notStdout: []string{"{"}},
+		{name: "parse error", args: []string{"--json", "-f", writeTemp(t, "deep.md", strings.Repeat(">", 300)+" x\n")}, wantCode: 1,
+			wantStderr: []string{"made: cannot parse "}, notStdout: []string{"{"}},
+	})
+}
+
+// TestListJSONListsUnrunnableNames pins that -l --json lists the same tasks as -l,
+// in file order, including those that can't run by name: a reserved name (made init
+// runs the subcommand, even after --), a name that starts with "-" (runs only as
+// made -- -x) and an unsupported language (fails when run).
+func TestListJSONListsUnrunnableNames(t *testing.T) {
+	f := writeTemp(t, "tasks.md", "### init\n```sh\nx\n```\n### -x\n```sh\nx\n```\n### data\n```yaml\nk: v\n```\n### self-update\n```sh\nx\n```\n")
+	want := `{"version":1,"file":` + jsonQuote(t, f) + `,"tasks":[` +
+		`{"name":"init","description":"","language":"sh","line":1},` +
+		`{"name":"-x","description":"","language":"sh","line":5},` +
+		`{"name":"data","description":"","language":"yaml","line":9},` +
+		`{"name":"self-update","description":"","language":"sh","line":13}]}` + "\n"
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-l", "--json", "-f", f}, &stdout, &stderr); code != 0 || stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("run = %d\nstdout: %s\nwant:   %s\nstderr: %s", code, &stdout, want, &stderr)
+	}
+	checkRunCases(t, []runCase{
+		{name: "text lists the same", args: []string{"-l", "-f", f}, wantStdout: []string{"  init", "  -x", "  data", "  self-update"}},
+		{name: "init after --", args: []string{"-f", f, "--", "init"}, wantCode: 2, wantStderr: []string{"made: init does not take -f"}},
+	})
+}
+
+// TestListJSONInvalidUTF8 pins what docs/cli.md promises: JSON strings are UTF-8,
+// invalid bytes come out as U+FFFD, and a name listed that way still finds its task,
+// since made applies the same replacement to the name it is given.
+func TestListJSONInvalidUTF8(t *testing.T) {
+	f := writeTemp(t, "tasks.md", "### b\xffad\nDesc \xfe here.\n```sh\nx\n```\n")
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-l", "--json", "-f", f}, &stdout, &stderr); code != 0 {
+		t.Fatalf("run = %d, stderr %s", code, &stderr)
+	}
+	var out struct {
+		Tasks []struct{ Name, Description string }
+	}
+	if err := json.Unmarshal(stdout.Bytes(), &out); err != nil {
+		t.Fatalf("%v in %q", err, &stdout)
+	}
+	if len(out.Tasks) != 1 || out.Tasks[0].Name != "b\ufffdad" || out.Tasks[0].Description != "Desc \ufffd here." {
+		t.Fatalf("tasks = %+v, want the name and description with U+FFFD", out.Tasks)
+	}
+	src, err := os.ReadFile(f)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tasks, err := parser.Parse(src)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, ok := find(tasks, out.Tasks[0].Name); !ok {
+		t.Errorf("find(%q) found no task; the listed name must run", out.Tasks[0].Name)
+	}
+}
+
+func TestListJSONDiscovered(t *testing.T) {
+	dir := t.TempDir()
+	if err := os.WriteFile(filepath.Join(dir, "Madefile.md"), []byte(runTasksMD), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(dir)
+	checkRunCases(t, []runCase{
+		{name: "json", args: []string{"--json"}, wantStdout: []string{`{"version":1,"file":"Madefile.md","tasks":[{"name":"hello"`}},
+	})
+}
+
+func TestFormatUsageErrors(t *testing.T) {
+	f := writeRunTasks(t)
+	checkRunCases(t, []runCase{
+		{name: "unknown value", args: []string{"-l", "--format", "xml", "-f", f}, wantCode: 2, wantStderr: []string{"made: --format takes one of: text, json, github"}},
+		{name: "empty value", args: []string{"-l", "--format=", "-f", f}, wantCode: 2, wantStderr: []string{"made: --format takes one of: text, json, github"}},
+		{name: "missing value", args: []string{"-l", "--format"}, wantCode: 2, wantStderr: []string{"made: flag --format needs an argument"}},
+		{name: "github list", args: []string{"-l", "--format", "github", "-f", f}, wantCode: 2, wantStderr: []string{"made: --format github requires --check"}},
+		{name: "json and text", args: []string{"--json", "--format", "text", "-l", "-f", f}, wantCode: 2, wantStderr: []string{"made: --json cannot be combined with --format text"}},
+		{name: "run task json", args: []string{"--json", "-f", f, "hello"}, wantCode: 2, wantStderr: []string{"made: --json cannot be used when running a task"}},
+		{name: "run task format", args: []string{"--format", "text", "-f", f, "hello"}, wantCode: 2, wantStderr: []string{"made: --format cannot be used when running a task"}},
+		{name: "unknown task", args: []string{"--json", "-f", f, "nope"}, wantCode: 2, wantStderr: []string{"made: --json cannot be used when running a task"}},
+		{name: "list-names", args: []string{"--json", "--list-names", "-f", f}, wantCode: 2, wantStderr: []string{"made: --json cannot be used with --list-names"}},
+		{name: "version", args: []string{"--json", "-V"}, wantCode: 2, wantStderr: []string{"made: --json cannot be used with --version"}},
+		{name: "init", args: []string{"--json", "init"}, wantCode: 2, wantStderr: []string{"made: init does not take --json"}},
+		{name: "completion", args: []string{"--format", "json", "completion", "bash"}, wantCode: 2, wantStderr: []string{"made: completion does not take --format"}},
+		{name: "self-update", args: []string{"--json", "self-update"}, wantCode: 2, wantStderr: []string{"made: self-update does not take --json"}},
+		{name: "check version", args: []string{"--check", "--json", "-V"}, wantCode: 2, wantStderr: []string{"made: --check does not take -V"}},
+	})
+}
+
+func TestCheckJSON(t *testing.T) {
+	clean := writeRunTasks(t)
+	warn := writeTemp(t, "warn.md", "### a\n```bash\nx\n```\n```bash\ny\n```\n")
+	bad := writeTemp(t, "tasks.md", "### a\n```bash\nx\n```\n### a\n```bash\n```\n### b\nprose\n")
+	checkRunCases(t, []runCase{
+		{name: "clean", args: []string{"--check", "--json", "-f", clean},
+			wantStdout: []string{`{"version":1,"file":` + jsonQuote(t, clean) + `,"errors":0,"warnings":0,"diagnostics":[]}`}},
+		{name: "clean format", args: []string{"--check", "--format", "json", "--strict", "-f", clean}, wantStdout: []string{`"diagnostics":[]`}},
+		{name: "warnings", args: []string{"--check", "--json", "-f", warn},
+			wantStdout: []string{`"errors":0,"warnings":1,"diagnostics":[{"line":5,"severity":"warning","rule":"extra-code-block","message":`}},
+		{name: "warnings strict", args: []string{"--check", "--strict", "--json", "-f", warn}, wantCode: 1, wantStdout: []string{`"warnings":1`}},
+		{name: "missing file", args: []string{"--check", "--json", "-f", filepath.Join(t.TempDir(), "none.md")}, wantCode: 1,
+			wantStderr: []string{"made: cannot read "}, notStdout: []string{"{"}},
+	})
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--check", "--format", "json", "-f", bad}, &stdout, &stderr)
+	want := `{"version":1,"file":` + jsonQuote(t, bad) + `,"errors":2,"warnings":1,"diagnostics":[` +
+		`{"line":5,"severity":"error","rule":"duplicate-task","message":"\"a\" already defined at line 1"},` +
+		`{"line":6,"severity":"error","rule":"empty-script","message":"task \"a\" has an empty code block"},` +
+		`{"line":8,"severity":"warning","rule":"no-code-block","message":"heading \"b\" has no code block, so it is not a task"}]}` + "\n"
+	if code != 1 || stdout.String() != want || stderr.Len() != 0 {
+		t.Errorf("run = %d\nstdout: %s\nwant:   %s\nstderr: %q", code, &stdout, want, &stderr)
+	}
+}
+
+func TestCheckJSONFileTooLarge(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "huge.md")
+	if err := os.WriteFile(path, nil, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Truncate(path, maxMadefileBytes+1); err != nil {
+		t.Fatal(err)
+	}
+	checkRunCases(t, []runCase{{
+		name: "too large", args: []string{"--check", "--json", "-f", path}, wantCode: 1,
+		wantStdout: []string{`"diagnostics":[{"line":0,"severity":"error","rule":"file-too-large","message":"file exceeds the maximum size of 10485760 bytes"}]}`},
+	}})
+}
+
+func TestCheckGitHub(t *testing.T) {
+	ws := t.TempDir()
+	sub := filepath.Join(ws, "sub")
+	if err := os.Mkdir(sub, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	bad := filepath.Join(sub, "Madefile.md")
+	src := "### a\n```bash\nx\n```\n### a\n```bash\n```\n### b\nprose\n### 50%, ok: yes\n```yaml\nk\n```\n"
+	if err := os.WriteFile(bad, []byte(src), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	clean := writeRunTasks(t)
+	t.Setenv("GITHUB_WORKSPACE", ws)
+
+	var stdout, stderr bytes.Buffer
+	code := run([]string{"--check", "--format", "github", "-f", bad}, &stdout, &stderr)
+	want := "::error file=sub/Madefile.md,line=5,title=made%3A duplicate-task::\"a\" already defined at line 1\n" +
+		"::error file=sub/Madefile.md,line=6,title=made%3A empty-script::task \"a\" has an empty code block\n" +
+		"::warning file=sub/Madefile.md,line=8,title=made%3A no-code-block::heading \"b\" has no code block, so it is not a task\n" +
+		"::error file=sub/Madefile.md,line=11,title=made%3A unsupported-language::task \"50%25, ok: yes\" uses \"yaml\"; supported: "
+	if code != 1 || !strings.HasPrefix(stdout.String(), want) || !strings.HasSuffix(stdout.String(), "\n4 problems (3 errors, 1 warning)\n") || stderr.Len() != 0 {
+		t.Errorf("run = %d\nstdout:\n%s\nwant prefix:\n%s\nstderr: %q", code, &stdout, want, &stderr)
+	}
+
+	checkRunCases(t, []runCase{
+		{name: "clean", args: []string{"--check", "--format", "github", "--strict", "-f", clean}, notStdout: []string{"::", "problem"}},
+		{name: "outside workspace", args: []string{"--check", "--format=github", "-f", writeTemp(t, "w.md", "### a\n```bash\nx\n```\n```bash\ny\n```\n")},
+			wantStdout: []string{"::warning file=", ",line=5,title=made%3A extra-code-block::", "1 problem (0 errors, 1 warning)"}},
+	})
 }

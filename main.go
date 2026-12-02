@@ -204,6 +204,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var strict bool
 	var host bool
 	var dryRun bool
+	var format string
+	var jsonOut bool
 	fs := flag.NewFlagSet("made", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // parse errors are reported by flagError
 	fs.StringVar(&file, "file", "", "Markdown file to read tasks from (default: nearest Madefile.md, searched up to the repository root, or $HOME or the filesystem root outside a repository)")
@@ -213,6 +215,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&check, "check", false, "check the task file for problems instead of running a task")
 	fs.BoolVar(&strict, "strict", false, "with --check, fail on warnings too")
 	fs.BoolVar(&host, "host", false, "with --check, also check that each task's interpreter is on PATH")
+	fs.StringVar(&format, "format", "", "with --list or --check, print as text (the default), json, or github (--check only)")
+	fs.BoolVar(&jsonOut, "json", false, "shorthand for --format json")
 	fs.BoolVar(&list, "list", false, "list available tasks")
 	fs.BoolVar(&list, "l", false, "shorthand for --list")
 	fs.BoolVar(&showVersion, "version", false, "print version and exit")
@@ -221,7 +225,8 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&listNames, "list-names", false, "print task names and descriptions, tab-separated, one per line")
 	printUsage := func(w io.Writer) {
 		fmt.Fprintf(w, "Usage: made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]\n")
-		fmt.Fprintf(w, "       made [-f file] --check [--strict] [--host]\n")
+		fmt.Fprintf(w, "       made [-f file] -l [--json]\n")
+		fmt.Fprintf(w, "       made [-f file] --check [--strict] [--host] [--format <%s>]\n", formatNames("|"))
 		fmt.Fprintf(w, "       made init [--force]\n")
 		fmt.Fprintf(w, "       made completion <%s>\n", strings.Join(completion.Shells, "|"))
 		fmt.Fprintf(w, "       made self-update [vX.Y.Z] [--dry-run]\n\n")
@@ -254,12 +259,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintln(stderr, "made: --host requires --check")
 		return 2
 	}
+	outFormat, formatFlag, msg := resolveFormat(fs, format, jsonOut)
+	// With --dry-run, a format flag is reported below with the other modes --dry-run
+	// cannot be used with.
+	if msg == "" && formatFlag != "" && (!dryRun || check) {
+		switch {
+		case outFormat == formatGitHub && !check:
+			msg = "--format github requires --check"
+		case listNames:
+			msg = formatFlag + " cannot be used with --list-names"
+		case showVersion && !check: // with --check, -V is reported below
+			msg = formatFlag + " cannot be used with --version"
+		}
+	}
+	if msg != "" {
+		fmt.Fprintf(stderr, "made: %s\n", msg)
+		return 2
+	}
 	if check {
 		if fs.NArg() > 0 {
 			fmt.Fprintln(stderr, "made: --check takes no task name")
 			return 2
 		}
-		if f := firstSetFlag(fs, "f", "file", "no-chdir", "check", "strict", "host"); f != "" {
+		if f := firstSetFlag(fs, "f", "file", "no-chdir", "check", "strict", "host", "format", "json"); f != "" {
 			fmt.Fprintf(stderr, "made: --check does not take %s\n", f)
 			return 2
 		}
@@ -271,7 +293,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		for _, f := range []struct {
 			set  bool
 			name string
-		}{{list, "-l"}, {showVersion, "-V"}, {listNames, "--list-names"}} {
+		}{{list, "-l"}, {formatFlag != "", formatFlag}, {showVersion, "-V"}, {listNames, "--list-names"}} {
 			if f.set {
 				fmt.Fprintf(stderr, "made: --dry-run cannot be used with %s\n", f.name)
 				return 2
@@ -376,6 +398,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return selfUpdate(fs.Args()[1:], stdout, stderr)
 	}
 
+	// --format describes made's own output, not a task's.
+	if formatFlag != "" && !check && !list && fs.NArg() > 0 {
+		fmt.Fprintf(stderr, "made: %s cannot be used when running a task (use -l to list the tasks)\n", formatFlag)
+		return 2
+	}
+
 	res, err := resolveFile(file)
 	for _, s := range res.skipped {
 		fmt.Fprintf(stderr, "made: skipping %s: %s\n", escapeDisplay(s.path), escapeErr(s.err))
@@ -393,7 +421,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	file = res.path
 
 	if check {
-		return runCheck(stdout, stderr, file, res.explicit, res.trusted, strict, lint.Options{Host: host})
+		return runCheck(stdout, stderr, file, res.explicit, res.trusted, strict, lint.Options{Host: host}, outFormat)
 	}
 
 	// Tab completion runs --list-names with the typed -f value, so a pipe there must
@@ -449,6 +477,13 @@ func run(args []string, stdout, stderr io.Writer) int {
 	tasks = runnableTasks(stderr, tasks)
 
 	if !runTask {
+		if outFormat == formatJSON {
+			writeTasksJSON(stdout, file, tasks)
+			if len(tasks) == 0 {
+				fmt.Fprintf(stderr, "made: no tasks found in %s\n", escapeDisplay(file))
+			}
+			return 0
+		}
 		printTasks(stdout, stderr, file, tasks)
 		return 0
 	}
@@ -1008,10 +1043,11 @@ func readLimited(r io.Reader, path string) ([]byte, error) {
 var errTooLarge = errors.New("exceeds maximum size")
 
 // runCheck lints the task file at path for made --check, prints the findings to
-// stdout, and returns the exit code: 1 if there is an error (or, with strict, a
-// warning), otherwise 0. A file that cannot be read is reported on stderr, exit 1.
-// explicit and trusted are as for readMadefile; opts selects the optional checks.
-func runCheck(stdout, stderr io.Writer, path string, explicit bool, trusted fs.FileInfo, strict bool, opts lint.Options) int {
+// stdout in format, and returns the exit code: 1 if there is an error (or, with
+// strict, a warning), otherwise 0. A file that cannot be read is reported on stderr
+// as text in every format, exit 1. explicit and trusted are as for readMadefile;
+// opts selects the optional checks.
+func runCheck(stdout, stderr io.Writer, path string, explicit bool, trusted fs.FileInfo, strict bool, opts lint.Options, format outputFormat) int {
 	var diags []lint.Diagnostic
 	source, _, err := readMadefile(path, explicit, trusted)
 	switch {
@@ -1027,7 +1063,15 @@ func runCheck(stdout, stderr io.Writer, path string, explicit bool, trusted fs.F
 			diags = []lint.Diagnostic{{Severity: lint.Error, Rule: "parse-timeout", Msg: err.Error()}}
 		}
 	}
-	errs, warns := printDiagnostics(stdout, path, diags)
+	var errs, warns int
+	switch format {
+	case formatJSON:
+		errs, warns = writeDiagnosticsJSON(stdout, path, diags)
+	case formatGitHub:
+		errs, warns = writeDiagnosticsGitHub(stdout, path, diags)
+	default:
+		errs, warns = printDiagnostics(stdout, path, diags)
+	}
 	if errs > 0 || (strict && warns > 0) {
 		return 1
 	}
@@ -1048,14 +1092,8 @@ func printDiagnostics(w io.Writer, path string, diags []lint.Diagnostic) (errs, 
 			loc = fmt.Sprintf("%s:%d", path, d.Line)
 		}
 		fmt.Fprintf(w, "%s: %s: %s: %s\n", loc, d.Severity, d.Rule, sanitizeDisplay(d.Msg))
-		if d.Severity == lint.Warning {
-			warns++
-		} else {
-			errs++
-		}
 	}
-	fmt.Fprintf(w, "%s (%s, %s)\n", plural(len(diags), "problem"), plural(errs, "error"), plural(warns, "warning"))
-	return errs, warns
+	return writeSummary(w, diags)
 }
 
 // plural formats n with noun, adding "s" unless n is 1.
@@ -1371,6 +1409,8 @@ var mainOptions = []usageOption{
 	{long: "strict"},
 	{long: "host"},
 	{short: "l", long: "list"},
+	{long: "format", arg: "format"},
+	{long: "json"},
 	{short: "V", long: "version"},
 	{short: "h", long: "help"},
 }
