@@ -35,6 +35,7 @@ import (
 	"github.com/Tarektouati/made/internal/parser"
 	"github.com/Tarektouati/made/internal/runner"
 	"github.com/Tarektouati/made/internal/selfupdate"
+	"github.com/Tarektouati/made/internal/skill"
 	"github.com/Tarektouati/made/internal/task"
 	"github.com/Tarektouati/made/internal/updatecheck"
 	"golang.org/x/term"
@@ -206,6 +207,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var dryRun bool
 	var format string
 	var jsonOut bool
+	var printSkill bool
 	fs := flag.NewFlagSet("made", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // parse errors are reported by flagError
 	fs.StringVar(&file, "file", "", "Markdown file to read tasks from (default: nearest Madefile.md, searched up to the repository root, or $HOME or the filesystem root outside a repository)")
@@ -221,6 +223,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&list, "l", false, "shorthand for --list")
 	fs.BoolVar(&showVersion, "version", false, "print version and exit")
 	fs.BoolVar(&showVersion, "V", false, "shorthand for --version")
+	fs.BoolVar(&printSkill, "skill", false, "print a SKILL.md that teaches AI coding agents to use made, and exit")
 	// list-names is for the completion scripts and stays out of the usage text.
 	fs.BoolVar(&listNames, "list-names", false, "print task names and descriptions, tab-separated, one per line")
 	printUsage := func(w io.Writer) {
@@ -229,14 +232,16 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(w, "       made [-f file] --check [--strict] [--host] [--format <%s>]\n", formatNames("|"))
 		fmt.Fprintf(w, "       made init [--force]\n")
 		fmt.Fprintf(w, "       made completion <%s>\n", strings.Join(completion.Shells, "|"))
-		fmt.Fprintf(w, "       made self-update [vX.Y.Z] [--dry-run]\n\n")
+		fmt.Fprintf(w, "       made self-update [vX.Y.Z] [--dry-run]\n")
+		fmt.Fprintf(w, "       made --skill\n\n")
 		fmt.Fprintf(w, "Run a task defined as an H3 heading + code block in a Markdown file.\n")
 		fmt.Fprintf(w, "`made init` creates a starter Madefile.md in the current directory;\n")
 		fmt.Fprintf(w, "--force overwrites an existing one.\n")
 		fmt.Fprintf(w, "`made completion <shell>` prints a shell completion script.\n")
 		fmt.Fprintf(w, "`made self-update` replaces made with the latest release (or vX.Y.Z).\n")
 		fmt.Fprintf(w, "`made --check` reports problems in the task file without running anything.\n")
-		fmt.Fprintf(w, "`made --dry-run task` shows what the task would run without running it.\n\n")
+		fmt.Fprintf(w, "`made --dry-run task` shows what the task would run without running it.\n")
+		fmt.Fprintf(w, "`made --skill > SKILL.md` saves an agent skill for AI coding agents.\n\n")
 		printOptions(w, fs, mainOptions)
 	}
 	// The usage is printed below so that help can go to stdout.
@@ -249,6 +254,26 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		fmt.Fprintf(stderr, "made: %s (see made --help)\n", flagError(fs, args, err))
 		return 2
+	}
+
+	// --skill needs no task file, so it skips the parent Madefile check and the
+	// new-version notice. It stands alone, so a redirect to SKILL.md never holds
+	// anything else.
+	if printSkill {
+		if f := firstSetFlag(fs, "skill"); f != "" {
+			fmt.Fprintf(stderr, "made: --skill cannot be used with %s\n", f)
+			return 2
+		}
+		if fs.NArg() > 0 {
+			fmt.Fprintln(stderr, "made: --skill takes no arguments")
+			return 2
+		}
+		// A partly written SKILL.md must not pass for a whole one.
+		if _, err := stdout.Write(skill.Render(resolveVersion())); err != nil {
+			fmt.Fprintf(stderr, "made: writing skill: %s\n", escapeErr(err))
+			return 1
+		}
+		return 0
 	}
 
 	if strict && !check {
@@ -1412,6 +1437,7 @@ var mainOptions = []usageOption{
 	{long: "format", arg: "format"},
 	{long: "json"},
 	{short: "V", long: "version"},
+	{long: "skill"},
 	{short: "h", long: "help"},
 }
 
