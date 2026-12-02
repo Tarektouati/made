@@ -84,14 +84,15 @@ _made() {
   _arguments -C -S -A '-*' \
     '(-f -file --file)'{-f+,-file=,--file=}'[Markdown file to read tasks from]:file:_files' \
     '--no-chdir[run the task in the current directory]' \
-    '(-l --list -V --version --check --strict --host --format --json)--dry-run[print what the task would run without running it]' \
-    '(-l --list -V --version --dry-run 1 *)--check[check the task file for problems]' \
-    '(-l --list -V --version --dry-run 1 *)--strict[with --check, fail on warnings too]' \
-    '(-l --list -V --version --dry-run 1 *)--host[with --check, also check that interpreters are on PATH]' \
+    '(-l --list -V --version --skill --check --strict --host --format --json)--dry-run[print what the task would run without running it]' \
+    '(-l --list -V --version --skill --dry-run 1 *)--check[check the task file for problems]' \
+    '(-l --list -V --version --skill --dry-run 1 *)--strict[with --check, fail on warnings too]' \
+    '(-l --list -V --version --skill --dry-run 1 *)--host[with --check, also check that interpreters are on PATH]' \
     '(-l --list --dry-run)'{-l,--list}'[list available tasks]' \
-    '(--format --json --dry-run -V --version 1 *)--format=[print the list or check results as]:format:(text json github)' \
-    '(--format --json --dry-run -V --version 1 *)--json[print the list or check results as JSON]' \
+    '(--format --json --dry-run -V --version --skill 1 *)--format=[print the list or check results as]:format:(text json github)' \
+    '(--format --json --dry-run -V --version --skill 1 *)--json[print the list or check results as JSON]' \
     '(- *)'{-V,--version}'[print version and exit]' \
+    '(- *)--skill[print the agent skill (SKILL.md) and exit]' \
     '(- *)'{-h,--help}'[show help]' \
     '1: :->first' \
     '*:: :->args' && __made_ret=0

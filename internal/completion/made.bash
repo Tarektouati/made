@@ -282,7 +282,7 @@ _made() {
     fi
 
     if [[ $__made_cur == -* ]]; then
-        COMPREPLY=($(compgen -W "-f --file --no-chdir --dry-run --check --strict --host -l --list --format --json -V --version -h --help" -- "$__made_cur")) || :
+        COMPREPLY=($(compgen -W "-f --file --no-chdir --dry-run --check --strict --host -l --list --format --json -V --version --skill -h --help" -- "$__made_cur")) || :
         return 0
     fi
 

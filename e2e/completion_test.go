@@ -165,9 +165,9 @@ printf '%s\n' "${COMPREPLY[@]}"`
 		{line: []string{"made", "-f", "=", ""}, want: []string{"init"}, not: []string{"build", "ns:task"}},
 		{line: []string{"made", "--file", "="}, compLine: "made --file=", not: []string{"build", "--file"}},
 		{line: []string{"made", "--file="}, not: []string{"build", "--file"}},
-		{line: []string{"made", "--"}, want: []string{"--file", "--list", "--version", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--format", "--json"}, not: []string{"--list-names"}},
+		{line: []string{"made", "--"}, want: []string{"--file", "--list", "--version", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--format", "--json", "--skill"}, not: []string{"--list-names"}},
 		{line: []string{"made", "--dry-run", ""}, want: []string{"say-hello", "build"}, not: []string{"init", "completion", "self-update"}},
-		{line: []string{"made", "--dry-run", "--"}, want: []string{"--file", "--no-chdir"}, not: []string{"--list", "--version", "--dry-run", "--check", "--format", "--json"}},
+		{line: []string{"made", "--dry-run", "--"}, want: []string{"--file", "--no-chdir"}, not: []string{"--list", "--version", "--dry-run", "--check", "--format", "--json", "--skill"}},
 		{line: []string{"made", "completion", ""}, want: []string{"bash", "zsh", "fish"}, not: []string{"build"}},
 		{line: []string{"made", "build", ""}, not: []string{"build", "--file"}},
 		{line: []string{"made", "init", ""}, want: []string{"--force"}, not: []string{"build"}},
@@ -184,7 +184,7 @@ printf '%s\n' "${COMPREPLY[@]}"`
 		{line: []string{"made", "--strict", ""}, not: []string{"build", "init", "completion"}},
 		{line: []string{"made", "-host", ""}, not: []string{"build", "init", "completion"}},
 		{line: []string{"made", "-f", "other.md", "--check", ""}, not: []string{"ns:task"}},
-		{line: []string{"made", "--check", "--"}, want: []string{"--strict", "--host", "--file", "--no-chdir", "--format", "--json"}, not: []string{"--list", "--version", "--dry-run"}},
+		{line: []string{"made", "--check", "--"}, want: []string{"--strict", "--host", "--file", "--no-chdir", "--format", "--json"}, not: []string{"--list", "--version", "--dry-run", "--skill"}},
 		// --format takes a value, and with --format or --json no task runs, so
 		// --dry-run is not offered either (as after -l).
 		{line: []string{"made", "--format", ""}, want: []string{"text", "json", "github"}, not: []string{"build", "--file"}},
@@ -193,7 +193,7 @@ printf '%s\n' "${COMPREPLY[@]}"`
 		{line: []string{"made", "--format", "json", "--"}, want: []string{"--list", "--check", "--file"}, not: []string{"--version", "--dry-run"}},
 		{line: []string{"made", "--format=json", ""}, not: []string{"build", "init"}},
 		{line: []string{"made", "--json", ""}, not: []string{"build", "init", "completion", "self-update"}},
-		{line: []string{"made", "-l", "--json", "--"}, want: []string{"--list", "--check", "--format"}, not: []string{"--version", "--dry-run"}},
+		{line: []string{"made", "-l", "--json", "--"}, want: []string{"--list", "--check", "--format"}, not: []string{"--version", "--dry-run", "--skill"}},
 		{line: []string{"made", "--check", "--format", ""}, want: []string{"github"}},
 		{line: []string{"made", "--format", "json", "-f", "other.md", "--check", "--"}, want: []string{"--strict"}, not: []string{"--list", "--dry-run"}},
 		// A leading $NAME or ${NAME} is expanded, outside single quotes only, and
@@ -424,15 +424,15 @@ func TestCompletionFish(t *testing.T) {
 		{line: []string{"made --file=other.md "}, want: []string{"ns:task\tHas a colon: here."}},
 		{line: []string{"made -f 'my tasks.md' "}, want: []string{"ns:task\tHas a colon: here."}, not: []string{"build\tCompiles all packages."}},
 		{line: []string{"made -f edge.md "}, want: []string{"back\\slash\thas \\ a: b"}, not: []string{"\tempty"}},
-		{line: []string{"made --"}, want: []string{"--file\tMarkdown file to read tasks from", "--list\tList available tasks", "--dry-run\tPrint what the task would run without running it", "--check\tCheck the task file for problems", "--format\tPrint the list or check results as text, json or github", "--json\tPrint the list or check results as JSON"}, not: []string{"--list-names"}},
+		{line: []string{"made --"}, want: []string{"--file\tMarkdown file to read tasks from", "--list\tList available tasks", "--dry-run\tPrint what the task would run without running it", "--check\tCheck the task file for problems", "--format\tPrint the list or check results as text, json or github", "--json\tPrint the list or check results as JSON", "--skill\tPrint the agent skill (SKILL.md) and exit"}, not: []string{"--list-names"}},
 		{line: []string{"made --dry-run "}, want: []string{"build\tCompiles all packages."}, not: []string{"init\tCreate a starter Madefile.md", "completion\tPrint a shell completion script", "self-update\tUpdate made to the latest release"}},
-		{line: []string{"made --dry-run -"}, want: []string{"--file\tMarkdown file to read tasks from"}, not: []string{"--list\tList available tasks", "--version\tPrint version and exit", "--format\tPrint the list or check results as text, json or github", "--json\tPrint the list or check results as JSON"}},
+		{line: []string{"made --dry-run -"}, want: []string{"--file\tMarkdown file to read tasks from"}, not: []string{"--list\tList available tasks", "--version\tPrint version and exit", "--format\tPrint the list or check results as text, json or github", "--json\tPrint the list or check results as JSON", "--skill\tPrint the agent skill (SKILL.md) and exit"}},
 		// --format takes a value, and with --format or --json no task runs, so
 		// --dry-run is not offered either.
 		{line: []string{"made --format "}, want: []string{"text\tHuman-readable (default)", "json\tJSON", "github\tGitHub Actions annotations (--check only)"}, not: []string{"build\tCompiles all packages.", "Madefile.md"}},
 		{line: []string{"made --format json "}, not: []string{"build\tCompiles all packages.", "init\tCreate a starter Madefile.md"}},
 		{line: []string{"made --json "}, not: []string{"build\tCompiles all packages.", "init\tCreate a starter Madefile.md"}},
-		{line: []string{"made --json -"}, want: []string{"--list\tList available tasks", "--check\tCheck the task file for problems"}, not: []string{"--version\tPrint version and exit", "--dry-run\tPrint what the task would run without running it"}},
+		{line: []string{"made --json -"}, want: []string{"--list\tList available tasks", "--check\tCheck the task file for problems"}, not: []string{"--version\tPrint version and exit", "--dry-run\tPrint what the task would run without running it", "--skill\tPrint the agent skill (SKILL.md) and exit"}},
 		{line: []string{"made --format json -f other.md --check -"}, want: []string{"--strict\tWith --check, fail on warnings too"}, not: []string{"--list\tList available tasks"}},
 		{line: []string{"made completion "}, want: []string{"bash", "zsh", "fish"}, not: []string{"build\tCompiles all packages."}},
 		{line: []string{"made build "}, want: []string{"Madefile.md", "other.md"}, not: []string{"build\tCompiles all packages."}},
@@ -449,7 +449,7 @@ func TestCompletionFish(t *testing.T) {
 		{line: []string{"made --check "}, not: []string{"build\tCompiles all packages.", "init\tCreate a starter Madefile.md", "completion\tPrint a shell completion script", "self-update\tUpdate made to the latest release"}},
 		{line: []string{"made --strict "}, not: []string{"build\tCompiles all packages.", "init\tCreate a starter Madefile.md"}},
 		{line: []string{"made -host "}, not: []string{"build\tCompiles all packages.", "init\tCreate a starter Madefile.md"}},
-		{line: []string{"made --check -"}, want: []string{"--strict\tWith --check, fail on warnings too", "--file\tMarkdown file to read tasks from"}, not: []string{"--list\tList available tasks", "--version\tPrint version and exit", "--dry-run\tPrint what the task would run without running it"}},
+		{line: []string{"made --check -"}, want: []string{"--strict\tWith --check, fail on warnings too", "--file\tMarkdown file to read tasks from"}, not: []string{"--list\tList available tasks", "--version\tPrint version and exit", "--dry-run\tPrint what the task would run without running it", "--skill\tPrint the agent skill (SKILL.md) and exit"}},
 		{line: []string{"made -f " + noRun + " "}, not: []string{"ns:task\tHas a colon: here."}},
 		{line: []string{"made -f (touch PWNED)/other.md "}, not: []string{"ns:task\tHas a colon: here."}},
 	}
