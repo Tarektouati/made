@@ -221,3 +221,39 @@ func checkInstallScript(t *testing.T, src string) {
 		}
 	}
 }
+
+// TestReleaseKeyMatchesInstallScript checks install.sh verifies releases as made
+// self-update does: with the same public key (swapped in both when the release key
+// changes), the same last unsigned release, signature file and trusted comment.
+func TestReleaseKeyMatchesInstallScript(t *testing.T) {
+	src := lfText(readRepoFile(t, "install.sh"))
+	assign := func(name string) string {
+		t.Helper()
+		m := regexp.MustCompile(`(?m)^` + name + `="([^"]*)"$`).FindStringSubmatch(src)
+		if m == nil {
+			t.Fatalf("no %s=\"...\" line in install.sh", name)
+		}
+		return m[1]
+	}
+	if got := assign("MINISIGN_PUBKEY"); got != releasePublicKey {
+		t.Errorf("install.sh MINISIGN_PUBKEY = %q, but internal/selfupdate/keys.go releasePublicKey = %q: change both", got, releasePublicKey)
+	}
+	if got := "v" + assign("LAST_UNSIGNED"); got != LastUnsignedVersion {
+		t.Errorf("install.sh LAST_UNSIGNED = %s, want %s", got, LastUnsignedVersion)
+	}
+	if !strings.Contains(src, `"$base_url/`+SignatureName+`"`) {
+		t.Errorf("install.sh does not download %s", SignatureName)
+	}
+	if !strings.Contains(src, `"made $tag checksums.txt"`) || signedComment("v1.2.3") != "made v1.2.3 checksums.txt" {
+		t.Errorf("install.sh and made self-update check different trusted comments (made self-update: %q)", signedComment("v1.2.3"))
+	}
+	// The release key must be real: the placeholder parses to no key at all, so
+	// no release would verify.
+	keys := mustTrustedKeys(releasePublicKey)
+	if len(keys) != 1 {
+		t.Fatal("releasePublicKey is the placeholder: no release signature would verify")
+	}
+	if got, want := keys[0].ID(), "D19EDB6556ED6F54"; got != want {
+		t.Errorf("releasePublicKey has key ID %s, want %s", got, want)
+	}
+}

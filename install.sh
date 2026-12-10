@@ -7,6 +7,8 @@
 #   MADE_VERSION      release tag to install, e.g. v1.2.3 or latest (default: latest)
 #   MADE_INSTALL_DIR  target directory (default: /usr/local/bin, using sudo when it is
 #                     not writable, falling back to ~/.local/bin)
+#   MADE_VERIFY       auto (default): verify the signature of checksums.txt when
+#                     minisign is installed; require: fail unless it is verified
 #
 # Downloads use HTTPS with TLS 1.2 or later only, redirects included (curl 7.34+).
 #
@@ -16,6 +18,14 @@
 set -eu
 
 REPO="Tarektouati/made"
+
+# MINISIGN_PUBKEY is the minisign public key that signs checksums.txt of every
+# release after LAST_UNSIGNED. internal/selfupdate/keys.go (releasePublicKey) holds
+# the same key; a test checks they agree. Key ID D19EDB6556ED6F54.
+MINISIGN_PUBKEY="RWRUb+1WZdue0bt4kdcvrQ8vYnY+YhtTClGRiX/ya3mN4eC/3iBhRrML"
+# LAST_UNSIGNED is the last release published without checksums.txt.minisig
+# (selfupdate.LastUnsignedVersion).
+LAST_UNSIGNED="0.8.0"
 
 err() {
 	echo "made-install: $*" >&2
@@ -47,7 +57,48 @@ install_home() {
 	install_to "$install_dir" || err "cannot install to $install_dir; set MADE_INSTALL_DIR"
 }
 
+# unsigned_release succeeds when version $1 is LAST_UNSIGNED or older, comparing the
+# numeric major, minor and patch.
+unsigned_release() {
+	awk -v v="$1" -v last="$LAST_UNSIGNED" 'BEGIN {
+		split(v, a, /[.+-]/); split(last, b, ".")
+		for (i = 1; i <= 3; i++) if (a[i] + 0 != b[i] + 0) exit !(a[i] + 0 < b[i] + 0)
+		exit 0
+	}'
+}
+
+# verify_signature checks checksums.txt against its minisign signature and the trusted
+# comment the release workflow signs it with, as made self-update does. Without
+# minisign it only warns, unless MADE_VERIFY=require.
+verify_signature() {
+	if unsigned_release "$version"; then
+		[ "$verify" != require ] ||
+			err "$tag was published without a signature, so MADE_VERIFY=require cannot be met"
+		echo "made-install: $tag was published without a signature; checking its checksum only" >&2
+		return
+	fi
+	if ! command -v minisign >/dev/null 2>&1; then
+		[ "$verify" != require ] ||
+			err "MADE_VERIFY=require needs minisign (https://jedisct1.github.io/minisign/) to verify the signature"
+		echo "made-install: minisign not found; checking the checksum only (install minisign to also verify the release signature)" >&2
+		return
+	fi
+	fetch -o "$tmp/checksums.txt.minisig" "$base_url/checksums.txt.minisig" ||
+		err "download failed: $base_url/checksums.txt.minisig"
+	comment=$(minisign -V -Q -P "$MINISIGN_PUBKEY" -m "$tmp/checksums.txt" -x "$tmp/checksums.txt.minisig" 2>&1) ||
+		err "signature check of checksums.txt failed, so nothing was installed; the release may have been tampered with: $comment"
+	[ "$comment" = "made $tag checksums.txt" ] ||
+		err "checksums.txt is signed for '$comment', not 'made $tag checksums.txt', so nothing was installed"
+	echo "Verified the signature of checksums.txt"
+}
+
 main() {
+	verify="${MADE_VERIFY:-auto}"
+	case "$verify" in
+		auto | require) ;;
+		*) err "MADE_VERIFY must be auto or require (got '$verify')" ;;
+	esac
+
 	case "${MADE_INSTALL_DIR:-}" in
 		"~"*) err "MADE_INSTALL_DIR starts with '~', which was not expanded; use \$HOME instead" ;;
 		[!/]*) err "MADE_INSTALL_DIR must be an absolute path (got '$MADE_INSTALL_DIR')" ;;
@@ -122,6 +173,7 @@ main() {
 	echo "Downloading made $tag ($os/$arch)..."
 	fetch -o "$tmp/$archive" "$base_url/$archive" || err "download failed: $base_url/$archive"
 	fetch -o "$tmp/checksums.txt" "$base_url/checksums.txt" || err "download failed: $base_url/checksums.txt"
+	verify_signature
 
 	expected=$(awk -v f="$archive" '{ sub(/\r$/, "") } $2 == f { print tolower($1) }' "$tmp/checksums.txt")
 	[ -n "$expected" ] || err "no checksum found for $archive"
