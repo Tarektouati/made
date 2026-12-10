@@ -22,7 +22,8 @@ What `made` decides for you is which file to read:
 - Outside a repository, the search for a Madefile stops after your home directory.
 
 The full rule is in [How it works](docs/how-it-works.md) (under "Finding the task file"). Windows has
-no ownership check.
+no ownership check (Windows is best-effort; see
+[Windows](docs/installation.md#windows-best-effort)).
 
 Known limits of the check:
 

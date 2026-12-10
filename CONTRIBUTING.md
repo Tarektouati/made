@@ -29,6 +29,10 @@ On Linux and macOS, CI runs one such step per package group and only Windows run
 `./...`, so when you add a package, add it to one of the unix test steps in
 `.github/workflows/ci.yml` (and to that step's name). The e2e test
 `TestCIUnixStepsCoverAllPackages` fails when a package from `go list ./...` is in no step.
+Windows is best-effort and has no release (see
+[Windows](docs/installation.md#windows-best-effort)): keep it building
+(`GOOS=windows GOARCH=amd64 made dist`) and its tests passing, and describe any
+Windows-only behaviour in that section.
 
 When you add a flag, a subcommand or a `--format` value, also mention it in the
 agent skill, `internal/skill/SKILL.md`, which `made --skill` prints:

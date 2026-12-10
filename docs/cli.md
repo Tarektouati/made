@@ -77,17 +77,18 @@ development build, which `made self-update` could not replace later. `--dry-run`
 the release, the download URL and the binary that would be replaced, and whether its
 directory is writable, without downloading or changing anything. The version and
 `--dry-run` may come in either order. Binaries installed with Homebrew or
-`go install`, development builds and Windows are not replaced: `made` prints the
-command to use instead. Like `init`, it needs no task file, takes no top-level flags,
-and is reserved: a task named `self-update` cannot be run with `made self-update` (a
-task named `update` still runs). See [Updating](installation.md#updating) for details.
+`go install`, development builds and [Windows](installation.md#windows-best-effort)
+are not replaced: `made` prints the command to use instead. Like `init`, it needs no
+task file, takes no top-level flags, and is reserved: a task named `self-update`
+cannot be run with `made self-update` (a task named `update` still runs). See
+[Updating](installation.md#updating) for details.
 
 | Exit code | `made self-update` |
 |---|---|
 | `0` | Updated, already the latest (or requested) release, or a dry run |
 | `1` | A download, checksum, extraction or verification failure, or the binary could not be replaced; nothing was changed |
 | `2` | Usage error: an unknown flag, more than one version, or a version that is not a release `vX.Y.Z` |
-| `3` | This install is managed elsewhere (Homebrew, `go install`), is a development build, or has no release archive (Windows); the command to use is printed |
+| `3` | This install is managed elsewhere (Homebrew, `go install`), is a development build, or has no release archive ([Windows](installation.md#windows-best-effort)); the command to use is printed |
 | `4` | The binary's directory is not writable; run `sudo made self-update` or reinstall with `install.sh` |
 
 ### `made --skill`

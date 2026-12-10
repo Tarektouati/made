@@ -133,7 +133,7 @@ and a file given with `-f` are never checked, so `-f` is the way to run a parent
 Madefile you trust as it is; `made --dry-run task` shows first what a task would
 run (see [Dry run](cli.md#dry-run)). If your umask is `002` (group-writable files by
 default), run `chmod g-w` on the Madefile and its directory, or use `-f`. Windows
-has no such check.
+has no such check (see [Windows](installation.md#windows-best-effort)).
 
 The check has known limits:
 
@@ -183,10 +183,14 @@ descendant teardown works on Linux and macOS; on other Unix systems only the
 interpreter is signaled. It is best-effort: a process that leaves `made`'s process
 group (`setsid`, `setpgid`, a new session) is not reached, nor, on macOS, an orphan
 reparented to something other than `launchd`; and a recorded process that has exited
-may have its pid reused by an unrelated process in `made`'s process group. If `SIGHUP` is already ignored when `made` starts (as under
-`nohup`), it stays ignored and the task keeps running. Likewise, when `made` starts
-with `SIGINT` ignored (a background job of a non-interactive shell, such as
-`made a & made b & wait`), `SIGINT` and `SIGQUIT` stay ignored for `made` and the task.
+may have its pid reused by an unrelated process in `made`'s process group. On
+Windows, cancelling a task kills the interpreter at once, with no grace period, and
+does not reach the processes it started; see
+[Windows](installation.md#windows-best-effort). If `SIGHUP` is already ignored when
+`made` starts (as under `nohup`), it stays ignored and the task keeps running.
+Likewise, when `made` starts with `SIGINT` ignored (a background job of a
+non-interactive shell, such as `made a & made b & wait`), `SIGINT` and `SIGQUIT` stay
+ignored for `made` and the task.
 After a teardown `made` exits with `128+n` for signal `n`: `130` for
 `SIGINT` (Ctrl-C), `143` for `SIGTERM`, `129` for `SIGHUP` and `131` for
 `SIGQUIT`, whatever status the task itself ended with.
