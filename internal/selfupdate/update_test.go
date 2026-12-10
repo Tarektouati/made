@@ -38,10 +38,15 @@ type fakeRelease struct {
 	bin []byte
 	// raw replaces the whole archive (checksums.txt still matches it).
 	raw []byte
-	// sums replaces checksums.txt when set.
+	// sums replaces checksums.txt when set. The signature, by testKey, signs the
+	// checksums.txt served, unless tamperedSums or sig is set.
 	sums *string
-	// failArchive and failSums make the downloads fail with 404.
-	failArchive, failSums bool
+	// tamperedSums replaces checksums.txt after it is signed.
+	tamperedSums *string
+	// sig replaces the signature.
+	sig []byte
+	// failArchive, failSums and failSig make the downloads fail with 404.
+	failArchive, failSums, failSig bool
 	// blockArchive makes the archive download hang until the request is cancelled;
 	// started is closed when it begins.
 	blockArchive bool
@@ -90,14 +95,18 @@ func (g *fakeGitHub) serve(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case rel == nil:
 			http.NotFound(w, r)
-		case name == ChecksumsName && rel.failSums, name == asset && rel.failArchive:
+		case name == ChecksumsName && rel.failSums, name == asset && rel.failArchive, name == SignatureName && rel.failSig:
 			http.NotFound(w, r)
 		case name == ChecksumsName:
-			sums := checksumsFor(tag, rel.archive(g.t))
-			if rel.sums != nil {
-				sums = *rel.sums
+			sums := rel.signedSums(g.t, tag)
+			if rel.tamperedSums != nil {
+				sums = *rel.tamperedSums
 			}
 			_, _ = w.Write([]byte(sums))
+		case name == SignatureName && rel.sig != nil:
+			_, _ = w.Write(rel.sig)
+		case name == SignatureName:
+			_, _ = w.Write(testKey.sign([]byte(rel.signedSums(g.t, tag)), signedComment(tag)))
 		case name == asset && rel.blockArchive:
 			w.WriteHeader(http.StatusOK)
 			_, _ = w.Write([]byte{0x1f})
@@ -120,6 +129,14 @@ func (g *fakeGitHub) downloadCount() int {
 	g.mu.Lock()
 	defer g.mu.Unlock()
 	return len(g.downloads)
+}
+
+// signedSums returns the checksums.txt the release's signature signs.
+func (r *fakeRelease) signedSums(t *testing.T, tag string) string {
+	if r.sums != nil {
+		return *r.sums
+	}
+	return checksumsFor(tag, r.archive(t))
 }
 
 // archive returns the release tarball: README.md, made and LICENSE, or raw.
@@ -536,8 +553,8 @@ func TestUpdateMissingEntrySkipsArchive(t *testing.T) {
 	g := newFakeGitHub(t, "v0.7.0", map[string]*fakeRelease{"v0.7.0": {bin: []byte(versionScript("v0.7.0")), sums: &sums}})
 	exe := installed(t, "v0.6.0")
 	_ = runUpdate(t, g, exe, "v0.6.0", "", false)
-	if n := g.downloadCount(); n != 1 {
-		t.Errorf("%d downloads (%v), want only checksums.txt", n, g.downloads)
+	if n := g.downloadCount(); n != 2 {
+		t.Errorf("%d downloads (%v), want only checksums.txt and its signature", n, g.downloads)
 	}
 }
 
@@ -649,4 +666,160 @@ func TestUpdateCancelled(t *testing.T) {
 		t.Fatalf("Run = %v (code %d), want a cancelled download, exit %d", res.err, code, ExitFailure)
 	}
 	assertBinary(t, exe, "v0.6.0")
+}
+
+// assertNoArchiveDownload checks that g served nothing but checksums.txt and its
+// signature: the archive of an unverified release is never fetched.
+func assertNoArchiveDownload(t *testing.T, g *fakeGitHub) {
+	t.Helper()
+	g.mu.Lock()
+	defer g.mu.Unlock()
+	for _, d := range g.downloads {
+		if !strings.HasSuffix(d, "/"+ChecksumsName) && !strings.HasSuffix(d, "/"+SignatureName) {
+			t.Errorf("downloaded %s before the signature was verified", d)
+		}
+	}
+}
+
+// TestUpdateRejectsTamperedRelease is the acceptance test of #177: a release whose
+// checksums.txt or archive was replaced after signing is not installed.
+func TestUpdateRejectsTamperedRelease(t *testing.T) {
+	good := release("v0.7.0")
+	evil := &fakeRelease{bin: []byte(versionScript("v0.7.0") + "# evil\n")}
+	evilSums := checksumsFor("v0.7.0", evil.archive(t))
+	otherSig := testKey.sign([]byte(checksumsFor("v0.7.0", good.archive(t))), signedComment("v0.6.9"))
+	for _, c := range []struct {
+		name      string
+		rel       *fakeRelease
+		wantErr   string
+		wantHint  bool
+		noArchive bool
+	}{
+		{name: "tampered checksums.txt", rel: &fakeRelease{bin: evil.bin, sums: ptr(checksumsFor("v0.7.0", good.archive(t))), tamperedSums: &evilSums},
+			wantErr: "signature check of v0.7.0 checksums.txt failed: signature does not match", wantHint: true, noArchive: true},
+		{name: "tampered archive", rel: &fakeRelease{raw: evil.archive(t), sums: ptr(checksumsFor("v0.7.0", good.archive(t)))},
+			wantErr: "checksum mismatch"},
+		{name: "signature of another release", rel: &fakeRelease{bin: good.bin, sig: otherSig},
+			wantErr: `trusted comment is "made v0.6.9 checksums.txt"`, wantHint: true, noArchive: true},
+		{name: "unknown key", rel: &fakeRelease{bin: good.bin, sig: newTestSigner(9).sign([]byte(checksumsFor("v0.7.0", good.archive(t))), signedComment("v0.7.0"))},
+			wantErr: "signed with unknown key", wantHint: true, noArchive: true},
+		{name: "malformed signature", rel: &fakeRelease{bin: good.bin, sig: []byte("not a signature")},
+			wantErr: "malformed signature file", wantHint: true, noArchive: true},
+		{name: "missing signature", rel: &fakeRelease{bin: good.bin, failSig: true},
+			wantErr: "download failed: ", noArchive: true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			g := newFakeGitHub(t, "v0.7.0", map[string]*fakeRelease{"v0.7.0": c.rel})
+			exe := installed(t, "v0.6.0")
+			res := runUpdate(t, g, exe, "v0.6.0", "", false)
+			if code := exitCode(t, res.err); code != ExitFailure {
+				t.Fatalf("Run = %v (code %d), want exit %d", res.err, code, ExitFailure)
+			}
+			if !strings.Contains(res.err.Error(), c.wantErr) {
+				t.Errorf("error = %q, want it to contain %q", res.err, c.wantErr)
+			}
+			var ue *Error
+			if errors.As(res.err, &ue) && (ue.Hint == verifyHint) != c.wantHint {
+				t.Errorf("hint = %q, want the tampering hint: %v", ue.Hint, c.wantHint)
+			}
+			if c.noArchive {
+				assertNoArchiveDownload(t, g)
+			}
+			assertBinary(t, exe, "v0.6.0")
+		})
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// useRealCutoff restores LastUnsignedVersion, which TestMain lowers, for one test.
+func useRealCutoff(t *testing.T) {
+	t.Helper()
+	old := lastUnsigned
+	lastUnsigned = LastUnsignedVersion
+	t.Cleanup(func() { lastUnsigned = old })
+}
+
+func TestUpdateUnsignedRelease(t *testing.T) {
+	useRealCutoff(t)
+	unsigned := func() *fakeRelease {
+		return &fakeRelease{bin: []byte(versionScript(LastUnsignedVersion)), failSig: true}
+	}
+
+	t.Run("refused without AllowUnsigned", func(t *testing.T) {
+		g := newFakeGitHub(t, LastUnsignedVersion, map[string]*fakeRelease{LastUnsignedVersion: unsigned()})
+		exe := installed(t, "v0.6.0")
+		for _, dry := range []bool{false, true} {
+			res := runUpdate(t, g, exe, "v0.6.0", "", dry)
+			var ue *Error
+			if !errors.As(res.err, &ue) || ue.Code != ExitFailure {
+				t.Fatalf("Run(dry run %v) = %v, want an exit %d *Error", dry, res.err, ExitFailure)
+			}
+			if want := LastUnsignedVersion + " is not signed"; !strings.Contains(ue.Error(), want) {
+				t.Errorf("error = %q, want %q", ue, want)
+			}
+			if want := "made self-update --allow-unsigned " + LastUnsignedVersion; !strings.Contains(ue.Hint, want) {
+				t.Errorf("hint = %q, want %q", ue.Hint, want)
+			}
+		}
+		if n := g.downloadCount(); n != 0 {
+			t.Errorf("%d downloads (%v), want none", n, g.downloads)
+		}
+		assertBinary(t, exe, "v0.6.0")
+	})
+
+	t.Run("installed with AllowUnsigned", func(t *testing.T) {
+		g := newFakeGitHub(t, "", map[string]*fakeRelease{LastUnsignedVersion: unsigned()})
+		exe := installed(t, "v0.6.0")
+		var stdout, stderr bytes.Buffer
+		u := Updater{Client: Client{BaseURL: g.srv.URL}, Exe: exe, Current: "v0.6.0", Target: LastUnsignedVersion,
+			GOOS: testOS, GOARCH: testArch, AllowUnsigned: true, Stdout: &stdout, Stderr: &stderr}
+		if err := u.Run(context.Background()); err != nil {
+			t.Fatalf("Run = %v, want success", err)
+		}
+		if want := "made: warning: " + LastUnsignedVersion + " is not signed; checking it against checksums.txt only\n"; stderr.String() != want {
+			t.Errorf("stderr = %q, want %q", &stderr, want)
+		}
+		assertBinary(t, exe, LastUnsignedVersion)
+	})
+
+	t.Run("AllowUnsigned does not skip a signed release", func(t *testing.T) {
+		const next = "v0.8.1"
+		evil := &fakeRelease{bin: []byte(versionScript(next)), failSig: true}
+		g := newFakeGitHub(t, next, map[string]*fakeRelease{next: evil})
+		exe := installed(t, "v0.6.0")
+		u := Updater{Client: Client{BaseURL: g.srv.URL}, Exe: exe, Current: "v0.6.0",
+			GOOS: testOS, GOARCH: testArch, AllowUnsigned: true, Stdout: io.Discard}
+		err := u.Run(context.Background())
+		if err == nil || !strings.Contains(err.Error(), "download failed: ") || !strings.Contains(err.Error(), SignatureName) {
+			t.Fatalf("Run = %v, want the signature download to fail", err)
+		}
+		assertNoArchiveDownload(t, g)
+		assertBinary(t, exe, "v0.6.0")
+	})
+}
+
+func TestUpdateDryRunSignature(t *testing.T) {
+	useRealCutoff(t)
+	for _, c := range []struct {
+		target, want string
+	}{
+		{"v0.9.0", "made: would verify checksums.txt against checksums.txt.minisig\n"},
+		{LastUnsignedVersion, "made: would skip the signature check: " + LastUnsignedVersion + " is not signed\n"},
+	} {
+		g := newFakeGitHub(t, "", nil)
+		exe := installed(t, "v0.6.0")
+		var stdout bytes.Buffer
+		u := Updater{Client: Client{BaseURL: g.srv.URL}, Exe: exe, Current: "v0.6.0", Target: c.target,
+			GOOS: testOS, GOARCH: testArch, DryRun: true, AllowUnsigned: true, Stdout: &stdout}
+		if err := u.Run(context.Background()); err != nil {
+			t.Fatalf("Run(%s) = %v", c.target, err)
+		}
+		if !strings.Contains(stdout.String(), c.want) {
+			t.Errorf("dry run of %s printed %q, want %q", c.target, &stdout, c.want)
+		}
+		if n := g.downloadCount(); n != 0 {
+			t.Errorf("dry run downloaded %v", g.downloads)
+		}
+	}
 }

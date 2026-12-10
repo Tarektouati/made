@@ -174,7 +174,7 @@ __made_list_names() {
 _made() {
     local -a __made_words=() __made_fileargs=()
     local __made_cword __made_cur __made_prev
-    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0 __made_dryrun=0 __made_formatmode=0
+    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0 __made_dryrun=0 __made_formatmode=0 __made_flags
     COMPREPLY=()
     __made_split_words
 
@@ -214,7 +214,7 @@ _made() {
 
     if [[ -n $__made_first ]]; then
         # After `completion`, offer the shells; after `init`, its --force flag, and
-        # after `self-update`, its --dry-run flag (each once). None takes file names,
+        # after `self-update`, its --dry-run and --allow-unsigned flags (each once). None takes file names,
         # so turn off the -o default fallback where bash supports it (4.0+). After a
         # task name, the arguments belong to the task, so file names are the right
         # fallback.
@@ -236,12 +236,14 @@ _made() {
                 ;;
             self-update)
                 compopt +o default 2>/dev/null || :
+                __made_flags="--dry-run --allow-unsigned"
                 for ((__made_i = __made_firstidx + 1; __made_i < __made_cword; __made_i++)); do
                     case ${__made_words[__made_i]} in
-                        -dry-run | --dry-run | -dry-run=* | --dry-run=*) return 0 ;;
+                        -dry-run | --dry-run | -dry-run=* | --dry-run=*) __made_flags=${__made_flags/--dry-run/} ;;
+                        -allow-unsigned | --allow-unsigned | -allow-unsigned=* | --allow-unsigned=*) __made_flags=${__made_flags/--allow-unsigned/} ;;
                     esac
                 done
-                COMPREPLY=($(compgen -W "--dry-run" -- "$__made_cur")) || :
+                COMPREPLY=($(compgen -W "$__made_flags" -- "$__made_cur")) || :
                 ;;
         esac
         return 0

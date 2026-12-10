@@ -135,7 +135,10 @@ A task runs arbitrary code as the user. Treat running a task like running a scri
 
 - `made self-update` replaces the made binary with the latest release. Don't run it
   unless the user asks; `made self-update --dry-run` only shows what it would do.
-  It is unrelated to the task `--dry-run` above.
+  It is unrelated to the task `--dry-run` above. `made self-update` refuses a release
+  whose signature does not verify, and one from v0.8.0 or older (unsigned) unless
+  given `--allow-unsigned`; never add `--allow-unsigned` to get past a refusal
+  without the user's explicit OK.
 - `made completion <bash|zsh|fish>` prints a shell completion script for people.
 
 Run `made --help` for the current syntax: the binary is the authority.

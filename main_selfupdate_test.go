@@ -94,7 +94,7 @@ func TestSelfUpdateUsage(t *testing.T) {
 		{name: "pre-release dry run", args: []string{"self-update", "--dry-run", "0.7.0-rc.1"}, wantCode: 2, wantStderr: []string{`made: invalid version "0.7.0-rc.1"`}},
 		{name: "major only", args: []string{"self-update", "v1"}, wantCode: 2, wantStderr: []string{`made: invalid version "v1"`}},
 		{name: "major and minor", args: []string{"self-update", "v1.2"}, wantCode: 2, wantStderr: []string{`made: invalid version "v1.2"`}},
-		{name: "help", args: []string{"self-update", "-h"}, wantStdout: []string{"Usage: made self-update [vX.Y.Z] [--dry-run]", "    --dry-run", "-h, --help"}},
+		{name: "help", args: []string{"self-update", "-h"}, wantStdout: []string{"Usage: made self-update [vX.Y.Z] [--dry-run] [--allow-unsigned]", "    --dry-run", "    --allow-unsigned", "-h, --help"}},
 		{name: "main help", args: []string{"-h"}, wantStdout: []string{"made self-update [vX.Y.Z] [--dry-run]"}},
 		{name: "check", args: []string{"--check", "self-update"}, wantCode: 2, wantStderr: []string{"made: --check takes no task name"}},
 	})
@@ -110,13 +110,13 @@ func TestSelfUpdateIsReserved(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Chdir(dir)
-	f := newFakeReleases(t, "v0.7.0")
+	f := newFakeReleases(t, "v0.9.0")
 	useFakeInstall(t, f, manualInstall(t))
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"self-update", "--dry-run"}, &stdout, &stderr); code != 0 {
 		t.Errorf("run(self-update --dry-run) = %d, want 0 (stderr: %s)", code, &stderr)
 	}
-	if !strings.Contains(stdout.String(), "made: would update v0.6.0 -> v0.7.0") {
+	if !strings.Contains(stdout.String(), "made: would update v0.6.0 -> v0.9.0") {
 		t.Errorf("stdout = %q, want the dry-run report", &stdout)
 	}
 	if _, err := os.Stat(marker); err == nil {
@@ -150,14 +150,15 @@ func TestSelfUpdateDryRunArguments(t *testing.T) {
 		args []string
 		want string
 	}{
-		{"latest", []string{"self-update", "--dry-run"}, "made: would update v0.6.0 -> v0.8.0\n"},
-		{"latest by name", []string{"self-update", "latest", "--dry-run"}, "made: would update v0.6.0 -> v0.8.0\n"},
-		{"version first", []string{"self-update", "v0.7.0", "--dry-run"}, "made: would update v0.6.0 -> v0.7.0\n"},
-		{"flag first", []string{"self-update", "--dry-run", "0.7.0"}, "made: would update v0.6.0 -> v0.7.0\n"},
-		{"after --", []string{"self-update", "--dry-run", "--", "V0.7.0"}, "made: would update v0.6.0 -> v0.7.0\n"},
+		{"latest", []string{"self-update", "--dry-run"}, "made: would update v0.6.0 -> v0.10.0\nmade: would verify checksums.txt against checksums.txt.minisig\n"},
+		{"latest by name", []string{"self-update", "latest", "--dry-run"}, "made: would update v0.6.0 -> v0.10.0\n"},
+		{"version first", []string{"self-update", "v0.9.0", "--dry-run"}, "made: would update v0.6.0 -> v0.9.0\n"},
+		{"flag first", []string{"self-update", "--dry-run", "0.9.0"}, "made: would update v0.6.0 -> v0.9.0\n"},
+		{"after --", []string{"self-update", "--dry-run", "--", "V0.9.0"}, "made: would update v0.6.0 -> v0.9.0\n"},
+		{"unsigned", []string{"self-update", "v0.7.0", "--allow-unsigned", "--dry-run"}, "made: would update v0.6.0 -> v0.7.0\nmade: would skip the signature check: v0.7.0 is not signed\n"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			f := newFakeReleases(t, "v0.8.0")
+			f := newFakeReleases(t, "v0.10.0")
 			in := manualInstall(t)
 			useFakeInstall(t, f, in)
 			var stdout, stderr bytes.Buffer
