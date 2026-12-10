@@ -257,3 +257,23 @@ func TestReleaseKeyMatchesInstallScript(t *testing.T) {
 		t.Errorf("releasePublicKey has key ID %s, want %s", got, want)
 	}
 }
+
+// TestGoreleaserSignsChecksums checks the release workflow signs what made
+// self-update verifies: checksums.txt, into SignatureName, with the trusted comment
+// of signedComment.
+func TestGoreleaserSignsChecksums(t *testing.T) {
+	signs := yamlSection(t, lfText(readRepoFile(t, ".goreleaser.yaml")), "signs")
+	if got := yamlValue(t, signs, "artifacts"); got != "checksum" {
+		t.Errorf("signs artifacts = %q, want checksum", got)
+	}
+	if got := strings.ReplaceAll(yamlValue(t, signs, "signature"), "${artifact}", ChecksumsName); got != SignatureName {
+		t.Errorf("signs signature names %q, made self-update downloads %q", got, SignatureName)
+	}
+	if got := yamlValue(t, signs, "cmd"); got != "minisign" {
+		t.Errorf("signs cmd = %q, want minisign", got)
+	}
+	want := `- "` + strings.ReplaceAll(signedComment("v1.2.3"), "v1.2.3", "{{ .Tag }}") + `"`
+	if !slices.ContainsFunc(signs, func(l string) bool { return strings.TrimSpace(l) == want }) {
+		t.Errorf("signs args have no trusted comment line %s", want)
+	}
+}
