@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"runtime"
 	"slices"
 	"strings"
@@ -99,7 +100,27 @@ type installOpts struct {
 	// uname, when set, replaces uname with a stub printing uname[0] for -s and
 	// uname[1] for -m.
 	uname [2]string
+	// minisign puts minisignStub on PATH.
+	minisign bool
+	// version is the release the curl stub serves (default installVersion).
+	version string
 }
+
+// minisignStub stands in for minisign -V -Q, using only shell builtins: it logs its
+// arguments, then fails when the signature file holds BAD and otherwise prints the
+// file's line as the trusted comment, as minisign -Q prints the verified trusted comment.
+const minisignStub = `#!/bin/sh
+echo "$*" >>'@LOG@'
+sig=
+while [ $# -gt 0 ]; do
+	[ "$1" = -x ] && sig=$2
+	shift
+done
+[ -f "$sig" ] || { echo "minisign: cannot open $sig" >&2; exit 2; }
+IFS= read -r comment <"$sig" || [ -n "$comment" ]
+[ "$comment" != BAD ] || { echo 'Signature verification failed' >&2; exit 1; }
+printf '%s\n' "$comment"
+`
 
 // unameStub stands in for uname, answering only -s and -m.
 const unameStub = `#!/bin/sh
@@ -130,6 +151,8 @@ type installResult struct {
 	curlOuts string
 	// sudoLog holds one line per call to the workingSudo stub.
 	sudoLog string
+	// minisignLog holds the arguments of each call to the minisign stub.
+	minisignLog string
 }
 
 // releaseOpts alters the fake release written by customRelease.
@@ -142,6 +165,10 @@ type releaseOpts struct {
 	checksums func(line string) string
 	// os and arch name the archive's platform (default: the host's).
 	os, arch string
+	// version names the archive's release (default installVersion).
+	version string
+	// minisig, when set, is written as checksums.txt.minisig.
+	minisig string
 }
 
 // releaseDir writes a fake made release for the host platform (the archive holding the
@@ -189,7 +216,11 @@ func customRelease(t *testing.T, opts releaseOpts) string {
 	if opts.arch != "" {
 		goarch = opts.arch
 	}
-	archive := fmt.Sprintf("made_%s_%s_%s.tar.gz", installVersion, goos, goarch)
+	version := installVersion
+	if opts.version != "" {
+		version = opts.version
+	}
+	archive := fmt.Sprintf("made_%s_%s_%s.tar.gz", version, goos, goarch)
 	dir := t.TempDir()
 	if err := os.WriteFile(filepath.Join(dir, archive), data, 0o644); err != nil {
 		t.Fatal(err)
@@ -199,6 +230,9 @@ func customRelease(t *testing.T, opts releaseOpts) string {
 		line = opts.checksums(line)
 	}
 	writeFile(t, filepath.Join(dir, "checksums.txt"), line)
+	if opts.minisig != "" {
+		writeFile(t, filepath.Join(dir, selfupdate.SignatureName), opts.minisig)
+	}
 	return dir
 }
 
@@ -281,7 +315,15 @@ func runInstall(t *testing.T, release string, opts installOpts, env ...string) i
 	default:
 		t.Fatalf("sha256Tool = %q, want \"\", \"shasum\" or \"none\"", opts.sha256Tool)
 	}
-	log, outLog := writeCurlStub(t, bin, release, opts.signal, opts.oldCurl)
+	version := installVersion
+	if opts.version != "" {
+		version = opts.version
+	}
+	log, outLog := writeCurlStub(t, bin, release, version, opts.signal, opts.oldCurl)
+	minisignLog := filepath.Join(t.TempDir(), "minisign.log")
+	if opts.minisign {
+		writeExec(t, filepath.Join(bin, "minisign"), strings.ReplaceAll(minisignStub, "@LOG@", minisignLog))
+	}
 	if opts.failingSudo {
 		writeExec(t, filepath.Join(bin, "sudo"), "#!/bin/sh\nexit 1\n")
 	}
@@ -333,18 +375,21 @@ func runInstall(t *testing.T, release string, opts installOpts, env ...string) i
 	if data, err := os.ReadFile(sudoLog); err == nil {
 		res.sudoLog = string(data)
 	}
+	if data, err := os.ReadFile(minisignLog); err == nil {
+		res.minisignLog = string(data)
+	}
 	return res
 }
 
-// writeCurlStub writes curlStub as bin/curl, serving release, sending signal (if set)
-// and rejecting --tlsv1.2 when old is set, and returns the files it logs its calls and
-// its -o paths to.
-func writeCurlStub(t *testing.T, bin, release, signal string, old bool) (log, outLog string) {
+// writeCurlStub writes curlStub as bin/curl, serving release as version, sending
+// signal (if set) and rejecting --tlsv1.2 when old is set, and returns the files it
+// logs its calls and its -o paths to.
+func writeCurlStub(t *testing.T, bin, release, version, signal string, old bool) (log, outLog string) {
 	t.Helper()
 	dir := t.TempDir()
 	log, outLog = filepath.Join(dir, "curl.log"), filepath.Join(dir, "curl-out.log")
 	writeExec(t, filepath.Join(bin, "curl"), strings.NewReplacer(
-		"@LOG@", log, "@OUTLOG@", outLog, "@RELEASE@", release, "@VERSION@", installVersion, "@SIGNAL@", signal,
+		"@LOG@", log, "@OUTLOG@", outLog, "@RELEASE@", release, "@VERSION@", version, "@SIGNAL@", signal,
 		"@OLD@", map[bool]string{true: "1"}[old],
 	).Replace(curlStub))
 	return log, outLog
@@ -376,7 +421,7 @@ func lookPath(name string) bool {
 
 func TestScriptTmpWithSpace(t *testing.T) {
 	bin := t.TempDir()
-	_, outLog := writeCurlStub(t, bin, t.TempDir(), "", false)
+	_, outLog := writeCurlStub(t, bin, t.TempDir(), installVersion, "", false)
 	tmp := filepath.Join(t.TempDir(), "tmp dir")
 	archive := "made_" + installVersion + "_linux_amd64.tar.gz"
 	url := "https://github.com/Tarektouati/made/releases/download/v" + installVersion + "/" + archive
@@ -1115,4 +1160,88 @@ func TestInstallScriptFetchHTTPSOnly(t *testing.T) {
 			t.Errorf("exit = %d, body %q, want 35 and nothing downloaded\nstderr: %s", res.code, res.body, res.stderr)
 		}
 	})
+}
+
+// installScriptKey returns MINISIGN_PUBKEY from install.sh.
+func installScriptKey(t *testing.T) string {
+	t.Helper()
+	src, err := os.ReadFile(filepath.Join("..", "install.sh"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := regexp.MustCompile(`(?m)^MINISIGN_PUBKEY="([^"]+)"$`).FindSubmatch(src)
+	if m == nil {
+		t.Fatal("no MINISIGN_PUBKEY in install.sh")
+	}
+	return string(m[1])
+}
+
+func TestInstallScriptSignature(t *testing.T) {
+	const comment = "made v" + installVersion + " checksums.txt"
+	for _, tc := range []struct {
+		name       string
+		release    releaseOpts
+		opts       installOpts
+		env        []string
+		wantCode   int
+		wantStdout []string
+		wantStderr []string
+		// verified means minisign must have been run on checksums.txt with the key.
+		verified bool
+	}{
+		{name: "verified", release: releaseOpts{minisig: comment}, opts: installOpts{minisign: true},
+			wantStdout: []string{"Verified the signature of checksums.txt", "Installed "}, verified: true},
+		{name: "verified when required", release: releaseOpts{minisig: comment}, opts: installOpts{minisign: true}, env: []string{"MADE_VERIFY=require"},
+			wantStdout: []string{"Verified the signature of checksums.txt"}, verified: true},
+		{name: "bad signature", release: releaseOpts{minisig: "BAD"}, opts: installOpts{minisign: true}, wantCode: 1,
+			wantStderr: []string{"made-install: signature check of checksums.txt failed, so nothing was installed; the release may have been tampered with: Signature verification failed"}, verified: true},
+		{name: "signature of another release", release: releaseOpts{minisig: "made v1.2.2 checksums.txt"}, opts: installOpts{minisign: true}, wantCode: 1,
+			wantStderr: []string{"made-install: checksums.txt is signed for 'made v1.2.2 checksums.txt', not '" + comment + "'"}, verified: true},
+		{name: "missing signature", opts: installOpts{minisign: true}, wantCode: 1,
+			wantStderr: []string{"made-install: download failed: https://github.com/Tarektouati/made/releases/download/v" + installVersion + "/checksums.txt.minisig"}},
+		{name: "no minisign", release: releaseOpts{minisig: comment},
+			wantStdout: []string{"Installed "}, wantStderr: []string{"made-install: minisign not found; checking the checksum only"}},
+		{name: "no minisign but required", release: releaseOpts{minisig: comment}, env: []string{"MADE_VERIFY=require"}, wantCode: 1,
+			wantStderr: []string{"made-install: MADE_VERIFY=require needs minisign"}},
+		{name: "bad MADE_VERIFY", env: []string{"MADE_VERIFY=yes"}, wantCode: 1,
+			wantStderr: []string{"made-install: MADE_VERIFY must be auto or require (got 'yes')"}},
+		{name: "unsigned old release", release: releaseOpts{version: "0.8.0"}, opts: installOpts{minisign: true, version: "0.8.0"}, env: []string{"MADE_VERSION=v0.8.0"},
+			wantStdout: []string{"Installed "}, wantStderr: []string{"made-install: v0.8.0 was published without a signature; checking its checksum only"}},
+		{name: "unsigned old release required", release: releaseOpts{version: "0.7.1"}, opts: installOpts{minisign: true, version: "0.7.1"}, env: []string{"MADE_VERSION=0.7.1", "MADE_VERIFY=require"}, wantCode: 1,
+			wantStderr: []string{"made-install: v0.7.1 was published without a signature, so MADE_VERIFY=require cannot be met"}},
+		{name: "first release after the unsigned ones", release: releaseOpts{version: "0.8.1", minisig: "made v0.8.1 checksums.txt"}, opts: installOpts{minisign: true, version: "0.8.1"}, env: []string{"MADE_VERSION=v0.8.1"},
+			wantStdout: []string{"Verified the signature of checksums.txt"}, verified: true},
+		{name: "minor above the unsigned ones", release: releaseOpts{version: "0.10.0", minisig: "BAD"}, opts: installOpts{minisign: true, version: "0.10.0"}, env: []string{"MADE_VERSION=v0.10.0"}, wantCode: 1,
+			wantStderr: []string{"signature check of checksums.txt failed"}, verified: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			release := customRelease(t, tc.release)
+			dir := filepath.Join(t.TempDir(), "bin")
+			res := runInstall(t, release, tc.opts, append([]string{"MADE_INSTALL_DIR=" + dir}, tc.env...)...)
+			if res.code != tc.wantCode {
+				t.Fatalf("exit = %d, want %d\nstdout: %s\nstderr: %s", res.code, tc.wantCode, res.stdout, res.stderr)
+			}
+			for _, want := range tc.wantStdout {
+				if !strings.Contains(res.stdout, want) {
+					t.Errorf("stdout = %q, want it to contain %q", res.stdout, want)
+				}
+			}
+			for _, want := range tc.wantStderr {
+				if !strings.Contains(res.stderr, want) {
+					t.Errorf("stderr = %q, want it to contain %q", res.stderr, want)
+				}
+			}
+			if installed := pathExists(filepath.Join(dir, "made")); installed != (tc.wantCode == 0) {
+				t.Errorf("made installed: %v, want %v", installed, tc.wantCode == 0)
+			}
+			if tc.verified {
+				want := "-V -Q -P " + installScriptKey(t) + " -m "
+				if !strings.HasPrefix(res.minisignLog, want) || !strings.Contains(res.minisignLog, "/checksums.txt -x ") {
+					t.Errorf("minisign called with %q, want %q... on checksums.txt", res.minisignLog, want)
+				}
+			} else if res.minisignLog != "" {
+				t.Errorf("minisign called with %q, want no call", res.minisignLog)
+			}
+		})
+	}
 }
