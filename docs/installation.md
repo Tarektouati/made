@@ -62,7 +62,8 @@ curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | 
 ```
 
 Installs the latest release for macOS or Linux (`amd64`/`arm64`) into
-`/usr/local/bin` after verifying its checksum, using `sudo` when that directory is not
+`/usr/local/bin` after verifying its checksum (and its signature, when `minisign` is
+installed), using `sudo` when that directory is not
 writable. If `sudo` is missing or fails (for example with no terminal to prompt on),
 it installs into `~/.local/bin` instead. Set `MADE_VERSION` to pin a release
 (`v0.8.0`, `0.8.0`, or `latest`) and `MADE_INSTALL_DIR` to change the target
@@ -83,9 +84,17 @@ export CURL_CA_BUNDLE=/path/to/ca.pem
 curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | sh
 ```
 
-The checksum is downloaded from the same GitHub release as the archive, so it catches
-a corrupted download but not a tampered release. If you need more than that, build
-from source with `go install` or verify the release yourself.
+The checksum is downloaded from the same GitHub release as the archive, so on its own
+it catches a corrupted download but not a tampered release. When
+[minisign](https://jedisct1.github.io/minisign/) is on `PATH`, the script also checks
+`checksums.txt` against its signature by the made release key, as `made self-update`
+does (see [Verifying a release](#verifying-a-release)); without it, it says so and
+checks the checksum only. Set `MADE_VERIFY=require` to make a missing `minisign`, or
+a release from before signing (`v0.8.0` or older), an error instead:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | MADE_VERIFY=require sh
+```
 
 **go install**
 
@@ -101,6 +110,7 @@ This is the way to install `made` on [Windows](#windows-best-effort).
 made self-update            # install the latest release
 made self-update v0.6.0     # install a specific release, older ones included
 made self-update --dry-run  # show what would happen, change nothing
+made self-update --allow-unsigned v0.8.0  # a release from before signing (v0.8.0 or older)
 ```
 
 `made self-update` updates a binary installed with `install.sh` or copied from a
@@ -112,8 +122,11 @@ release archive. It works like `install.sh`:
 2. If `made` is already that release, it prints `made: v0.7.0 is the latest version`
    and exits with `0`. It never installs an older release than the one running
    unless you name it.
-3. It downloads `made_<version>_<os>_<arch>.tar.gz` and `checksums.txt` from that
-   release and checks the archive's SHA-256 before using it.
+3. It downloads `checksums.txt` and `checksums.txt.minisig` from that release and
+   checks the signature with the made release key built into the binary, and that the
+   signed trusted comment is `made <version> checksums.txt`, so a signature of another
+   release does not pass. Only then does it download
+   `made_<version>_<os>_<arch>.tar.gz` and check its SHA-256 against `checksums.txt`.
 4. It writes the new binary next to the old one, runs it with `--version` (it must
    report the expected version), and only then renames it over the old one. The
    rename is atomic, so `made` is always either the old or the new binary, and on
@@ -121,10 +134,16 @@ release archive. It works like `install.sh`:
 
 If `made` is a symlink, the file it points to is replaced and the link is kept.
 
-The checksum comes from the same GitHub release as the archive, as with
-`install.sh`, so it catches a corrupted download but not a tampered release. If you
-need more than that, build from source with `go install` or verify the release
-yourself.
+A signature that is missing or does not verify fails the update (exit code `1`), with
+a hint that the release may have been tampered with; nothing is replaced. Releases
+`v0.8.0` and older were published before signing: `made self-update` refuses them
+unless you pass `--allow-unsigned`, which checks the checksum only and prints a
+warning. `--allow-unsigned` never skips the check of a later release. A `made` of
+`v0.8.0` or older does not know about signatures, so its update to the first signed
+release checks the checksum only; every update after that is verified. To verify that
+first step too, check the release by hand (see
+[Verifying a release](#verifying-a-release)) or reinstall with `install.sh` with
+`minisign` installed.
 
 Installs that another tool owns are not replaced, because that would break the
 tool's bookkeeping. `made self-update` prints the command to use and exits with `3`:
@@ -139,15 +158,15 @@ tool's bookkeeping. `made self-update` prints the command to use and exits with 
 If the binary's directory is not writable (for example `/usr/local/bin`), it fails
 with exit code `4` before downloading anything, and suggests `sudo made self-update`
 or re-running `install.sh`; it never installs somewhere else. Other failures
-(download, checksum, extraction, the new binary not running) exit with `1`. See the [exit codes](cli.md#subcommands).
+(download, signature, checksum, extraction, the new binary not running) exit with `1`. See the [exit codes](cli.md#subcommands).
 
 The only network requests are plain HTTPS GETs to github.com (and the release
-download host it redirects to): the `releases/latest` redirect, `checksums.txt` and
-the archive, as `install.sh` makes. Nothing else is sent. A redirect from HTTPS to
+download host it redirects to): the `releases/latest` redirect, `checksums.txt`, its
+signature `checksums.txt.minisig` and the archive, as `install.sh` makes. Nothing else is sent. A redirect from HTTPS to
 plain HTTP is refused. The `HTTPS_PROXY`, `HTTP_PROXY` and `NO_PROXY` environment
 variables are honoured.
 
-Shell completion offers `self-update` and its `--dry-run` flag.
+Shell completion offers `self-update` and its `--dry-run` and `--allow-unsigned` flags.
 
 ### New-version notice
 
@@ -176,6 +195,44 @@ makes, with a one-second timeout. No telemetry, no identifiers, and nothing abou
 your version, system or tasks is sent beyond what any HTTP request carries (your IP
 address and Go's default `User-Agent`). The answer is kept in
 `made/update-check.json` in your user cache directory.
+
+## Verifying a release
+
+Every release after `v0.8.0` publishes, next to the archives and `checksums.txt`:
+
+- `checksums.txt.minisig`: a [minisign](https://jedisct1.github.io/minisign/)
+  signature of `checksums.txt` by the made release key, with the trusted comment
+  `made <tag> checksums.txt`;
+- a [GitHub build provenance attestation](https://docs.github.com/en/actions/security-for-github-actions/using-artifact-attestations)
+  for each archive, signed with Sigstore for the release workflow run;
+- `<archive>.sbom.json`: an SPDX JSON software bill of materials for each archive.
+
+`made self-update` checks the signature itself, and `install.sh` does when `minisign`
+is installed. To check a release by hand, take the public key (`MINISIGN_PUBKEY`) from
+`install.sh` at the release's tag:
+
+```sh
+tag=v0.9.0
+key=$(curl -fsSL "https://raw.githubusercontent.com/Tarektouati/made/$tag/install.sh" | sed -n 's/^MINISIGN_PUBKEY="\(.*\)"$/\1/p')
+base=https://github.com/Tarektouati/made/releases/download/$tag
+curl -fsSLO "$base/checksums.txt" -O "$base/checksums.txt.minisig" -O "$base/made_${tag#v}_linux_amd64.tar.gz"
+minisign -V -P "$key" -m checksums.txt          # prints: Trusted comment: made v0.9.0 checksums.txt
+sha256sum --ignore-missing -c checksums.txt     # macOS: shasum -a 256 --ignore-missing -c checksums.txt
+```
+
+Check that the trusted comment names the release you downloaded: a valid signature of
+another release's `checksums.txt` verifies too. With the GitHub CLI, the attestation
+shows that the archive was built by `release.yml` in this repository from that tag,
+without a key to fetch:
+
+```sh
+gh attestation verify made_0.9.0_linux_amd64.tar.gz --repo Tarektouati/made \
+  --signer-workflow Tarektouati/made/.github/workflows/release.yml --source-ref refs/tags/v0.9.0
+```
+
+Releases `v0.8.0` and older have none of these; only their checksum can be checked.
+If a check fails, don't install the release, and report it as described in
+[SECURITY.md](../SECURITY.md).
 
 ## Shell completion
 

@@ -11,7 +11,7 @@ made [-f file] -l [--json]
 made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
 made completion <bash|zsh|fish>
-made self-update [vX.Y.Z] [--dry-run]
+made self-update [vX.Y.Z] [--dry-run] [--allow-unsigned]
 made --skill
 ```
 
@@ -68,25 +68,28 @@ file, takes no top-level flags, and is reserved: a task named `completion` canno
 `made completion`.
 
 **`made self-update`** replaces the running `made` with the latest release, after
-verifying its checksum and checking that the new binary runs, and prints
+verifying the signature of its `checksums.txt` and its checksum and checking that the
+new binary runs, and prints
 `made: updated v0.6.0 -> v0.7.0`. If `made` is already the latest release it prints
 `made: v0.7.0 is the latest version`; it never installs an older release unless you
 name one, as in `made self-update v0.6.0` (`0.6.0` works too). Only releases
 (`vX.Y.Z`) can be named: a pre-release such as `v0.7.0-rc.1` would install as a
 development build, which `made self-update` could not replace later. `--dry-run` prints
 the release, the download URL and the binary that would be replaced, and whether its
-directory is writable, without downloading or changing anything. The version and
-`--dry-run` may come in either order. Binaries installed with Homebrew or
-`go install`, development builds and [Windows](installation.md#windows-best-effort)
-are not replaced: `made` prints the command to use instead. Like `init`, it needs no
-task file, takes no top-level flags, and is reserved: a task named `self-update`
-cannot be run with `made self-update` (a task named `update` still runs). See
-[Updating](installation.md#updating) for details.
+directory is writable, without downloading or changing anything. Releases `v0.8.0`
+and older are not signed and are refused unless you pass `--allow-unsigned`, which
+checks only their checksum and prints a warning; it never skips the signature check of
+a later release. The version and the flags may come in any order. Binaries installed
+with Homebrew or `go install`, development builds and
+[Windows](installation.md#windows-best-effort) are not replaced: `made` prints the
+command to use instead. Like `init`, it needs no task file, takes no top-level flags,
+and is reserved: a task named `self-update` cannot be run with `made self-update` (a
+task named `update` still runs). See [Updating](installation.md#updating) for details.
 
 | Exit code | `made self-update` |
 |---|---|
 | `0` | Updated, already the latest (or requested) release, or a dry run |
-| `1` | A download, checksum, extraction or verification failure, or the binary could not be replaced; nothing was changed |
+| `1` | A download, signature, checksum, extraction or verification failure, an unsigned release (`v0.8.0` or older) without `--allow-unsigned`, or the binary could not be replaced; nothing was changed |
 | `2` | Usage error: an unknown flag, more than one version, or a version that is not a release `vX.Y.Z` |
 | `3` | This install is managed elsewhere (Homebrew, `go install`), is a development build, or has no release archive ([Windows](installation.md#windows-best-effort)); the command to use is printed |
 | `4` | The binary's directory is not writable; run `sudo made self-update` or reinstall with `install.sh` |

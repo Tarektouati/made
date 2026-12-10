@@ -35,7 +35,8 @@ curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | 
 go install github.com/Tarektouati/made@latest                                       # Go ≥ 1.26
 ```
 
-More: version pinning, install directory, checksums, and shell completion in
+More: version pinning, install directory, checksums, release signatures and how to
+verify a release by hand, and shell completion in
 [docs/installation.md](docs/installation.md).
 
 **Privacy:** `made` checks for a new release at most once a day with a single GET to
