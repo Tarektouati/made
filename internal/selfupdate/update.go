@@ -112,14 +112,29 @@ type Updater struct {
 	GOOS, GOARCH string
 	// DryRun reports what would happen without downloading or writing anything.
 	DryRun bool
+	// AllowUnsigned lets a release from before signing (LastUnsignedVersion or
+	// older) install with the checksum check only. Later releases are always
+	// verified.
+	AllowUnsigned bool
 	// Stdout receives the progress messages.
 	Stdout io.Writer
+	// Stderr receives warnings; nil discards them.
+	Stderr io.Writer
 }
 
-// Run installs the target release in place of Exe. The archive is checked against
-// checksums.txt from the same release, which catches a corrupted download but not
-// a tampered release. The new binary is written next to Exe, run with --version,
-// and only then renamed over Exe, so a failure leaves the old binary in place. The
+// verifyHint is the hint for a release whose signature does not verify.
+const verifyHint = "the release may have been tampered with, so nothing was replaced; " +
+	"verify it as described in https://github.com/" + Repo + "/blob/main/docs/installation.md#verifying-a-release " +
+	"and report it as described in https://github.com/" + Repo + "/blob/main/SECURITY.md"
+
+// Run installs the target release in place of Exe. checksums.txt of the release
+// must carry a minisign signature by a key in trustedKeys, with the trusted comment
+// naming the release (see signedComment), before anything else is downloaded; the
+// archive is then checked against checksums.txt. A release up to
+// LastUnsignedVersion has no signature and is refused unless AllowUnsigned is set,
+// when only the checksum is checked, which catches a corrupted download but not a
+// tampered release. The new binary is written next to Exe, run with --version, and
+// only then renamed over Exe, so a failure leaves the old binary in place. The
 // returned error is an *Error.
 func (u Updater) Run(ctx context.Context) error {
 	if !IsRelease(u.Current) {
@@ -136,6 +151,14 @@ func (u Updater) Run(ctx context.Context) error {
 	if !ok {
 		return failure("no release archive is published for %s/%s", u.GOOS, u.GOARCH)
 	}
+	signed := isSigned(target)
+	if !signed && !u.AllowUnsigned {
+		return &Error{
+			Code: ExitFailure,
+			Err:  fmt.Errorf("%s is not signed: releases up to %s were published without a signature", target, LastUnsignedVersion),
+			Hint: "run made self-update --allow-unsigned " + target + " to install it with the checksum check only",
+		}
+	}
 	exe, err := filepath.EvalSymlinks(u.Exe)
 	if err != nil {
 		return failure("cannot find the running binary: %w", err)
@@ -146,6 +169,11 @@ func (u Updater) Run(ctx context.Context) error {
 
 	if u.DryRun {
 		fmt.Fprintf(u.Stdout, "made: would update %s -> %s\n", u.Current, target)
+		if signed {
+			fmt.Fprintf(u.Stdout, "made: would verify %s against %s\n", ChecksumsName, SignatureName)
+		} else {
+			fmt.Fprintf(u.Stdout, "made: would skip the signature check: %s is not signed\n", target)
+		}
 		fmt.Fprintf(u.Stdout, "made: would download %s\n", archiveURL)
 		if writable(dir) {
 			fmt.Fprintf(u.Stdout, "made: would replace %s (directory writable)\n", exe)
@@ -164,6 +192,13 @@ func (u Updater) Run(ctx context.Context) error {
 	sums, err := u.Client.get(ctx, sumsURL, maxChecksumsBytes)
 	if err != nil {
 		return failure("download failed: %s: %w", sumsURL, err)
+	}
+	if signed {
+		if err := u.verify(ctx, base, target, sums); err != nil {
+			return err
+		}
+	} else if u.Stderr != nil {
+		fmt.Fprintf(u.Stderr, "made: warning: %s is not signed; checking it against %s only\n", target, ChecksumsName)
 	}
 	want, err := checksumFor(sums, asset)
 	if err != nil {
@@ -208,6 +243,24 @@ func (u Updater) Run(ctx context.Context) error {
 	// as it would wrongly say the update failed.
 	syncDir(dir)
 	fmt.Fprintf(u.Stdout, "made: updated %s -> %s\n", u.Current, target)
+	return nil
+}
+
+// verify downloads the signature of checksums.txt of release target and checks
+// sums against it.
+func (u Updater) verify(ctx context.Context, base, target string, sums []byte) *Error {
+	sigURL := ReleaseURL(base, target, SignatureName)
+	sig, err := u.Client.get(ctx, sigURL, maxSignatureBytes)
+	if err != nil {
+		return failure("download failed: %s: %w", sigURL, err)
+	}
+	if err := verifySignature(sums, sig, trustedKeys, signedComment(target)); err != nil {
+		return &Error{
+			Code: ExitFailure,
+			Err:  fmt.Errorf("signature check of %s %s failed: %w", target, ChecksumsName, err),
+			Hint: verifyHint,
+		}
+	}
 	return nil
 }
 

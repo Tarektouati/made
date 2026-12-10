@@ -232,7 +232,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		fmt.Fprintf(w, "       made [-f file] --check [--strict] [--host] [--format <%s>]\n", formatNames("|"))
 		fmt.Fprintf(w, "       made init [--force]\n")
 		fmt.Fprintf(w, "       made completion <%s>\n", strings.Join(completion.Shells, "|"))
-		fmt.Fprintf(w, "       made self-update [vX.Y.Z] [--dry-run]\n")
+		fmt.Fprintf(w, "       made self-update [vX.Y.Z] [--dry-run] [--allow-unsigned]\n")
 		fmt.Fprintf(w, "       made --skill\n\n")
 		fmt.Fprintf(w, "Run a task defined as an H3 heading + code block in a Markdown file.\n")
 		fmt.Fprintf(w, "`made init` creates a starter Madefile.md in the current directory;\n")
@@ -775,19 +775,21 @@ func initMadefile(stdout, stderr io.Writer, force bool) int {
 // selfUpdate runs made self-update with args, the words after "self-update", and
 // returns the exit code: 0 when made was updated or already current, or for a dry
 // run; 2 for a usage error; otherwise one of the selfupdate.Exit codes. The version
-// and --dry-run may come in either order.
+// and the flags may come in any order.
 func selfUpdate(args []string, stdout, stderr io.Writer) int {
-	var dryRun bool
+	var dryRun, allowUnsigned bool
 	sfs := flag.NewFlagSet("made self-update", flag.ContinueOnError)
 	sfs.SetOutput(io.Discard)
 	sfs.BoolVar(&dryRun, "dry-run", false, "print what would happen without changing anything")
+	sfs.BoolVar(&allowUnsigned, "allow-unsigned", false, "install a release from "+selfupdate.LastUnsignedVersion+" or older, which is not signed, with the checksum check only")
 	sfs.Usage = func() {}
 	var versions []string
 	for rest := args; ; {
 		if err := sfs.Parse(rest); err != nil {
 			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprintf(stdout, "Usage: made self-update [vX.Y.Z] [--dry-run]\n\n")
+				fmt.Fprintf(stdout, "Usage: made self-update [vX.Y.Z] [--dry-run] [--allow-unsigned]\n\n")
 				fmt.Fprintf(stdout, "Replace made with the latest release, or with release vX.Y.Z (which may be older).\n")
+				fmt.Fprintf(stdout, "The release's checksums.txt must be signed with the made release key.\n")
 				fmt.Fprintf(stdout, "Installs from Homebrew or go install are left to those tools.\n\n")
 				printOptions(stdout, sfs, selfUpdateOptions)
 				return 0
@@ -831,14 +833,16 @@ func selfUpdate(args []string, stdout, stderr io.Writer) int {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	u := selfupdate.Updater{
-		Client:  selfupdate.Client{BaseURL: selfUpdateBaseURL},
-		Exe:     in.Exe,
-		Current: in.Version,
-		Target:  target,
-		GOOS:    in.GOOS,
-		GOARCH:  in.GOARCH,
-		DryRun:  dryRun,
-		Stdout:  stdout,
+		Client:        selfupdate.Client{BaseURL: selfUpdateBaseURL},
+		Exe:           in.Exe,
+		Current:       in.Version,
+		Target:        target,
+		GOOS:          in.GOOS,
+		GOARCH:        in.GOARCH,
+		DryRun:        dryRun,
+		AllowUnsigned: allowUnsigned,
+		Stdout:        stdout,
+		Stderr:        stderr,
 	}
 	if err := u.Run(ctx); err != nil {
 		fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
@@ -1450,6 +1454,7 @@ var initOptions = []usageOption{
 // selfUpdateOptions are the flags shown by made self-update --help.
 var selfUpdateOptions = []usageOption{
 	{long: "dry-run"},
+	{long: "allow-unsigned"},
 	{short: "h", long: "help"},
 }
 

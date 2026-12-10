@@ -169,10 +169,11 @@ function __made_after_init
     test "$pos[1]" = init; and not contains -- --force $pos[2..]
 end
 
-# __made_after_self_update succeeds after `self-update` until --dry-run has been given.
+# __made_after_self_update succeeds after `self-update` until the flag given as its
+# argument has been given.
 function __made_after_self_update
     set -l pos (__made_positional)
-    test "$pos[1]" = self-update; and not contains -- --dry-run $pos[2..]
+    test "$pos[1]" = self-update; and not contains -- $argv[1] $pos[2..]
 end
 
 function __made_completion_shell
@@ -199,5 +200,6 @@ complete -c made -n __made_mode_start -a completion -d 'Print a shell completion
 complete -c made -n __made_mode_start -a self-update -d 'Update made to the latest release'
 complete -c made -n __made_completion_shell -a 'bash zsh fish'
 complete -c made -n __made_after_init -l force -d 'Overwrite an existing Madefile'
-complete -c made -n __made_after_self_update -l dry-run -d 'Print what would happen without changing anything'
+complete -c made -n '__made_after_self_update --dry-run' -l dry-run -d 'Print what would happen without changing anything'
+complete -c made -n '__made_after_self_update --allow-unsigned' -l allow-unsigned -d 'Install a release from v0.8.0 or older, which is not signed'
 complete -c made -n __made_in_task -F
