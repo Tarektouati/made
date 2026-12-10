@@ -20,12 +20,14 @@ fenced code block, so your `Madefile.md` documents your tasks and runs them too.
   written it; see the [trust model](SECURITY.md#trust-model).
 - **Not a cross-platform shell layer.** Scripts run as written under the fence's
   interpreter; nothing is translated for Windows. See
-  [Platform compatibility](docs/installation.md#platform-compatibility).
+  [Windows (best-effort)](docs/installation.md#windows-best-effort).
 
 ## Installation
 
-Release binaries cover macOS and Linux (`amd64`/`arm64`); Windows works via
-`go install`. Each fence language you use needs its interpreter on `PATH`.
+Release binaries cover macOS and Linux (`amd64`/`arm64`). Windows is best-effort:
+install with `go install`, and cancelling a task may not stop the processes it
+started (see [Windows](docs/installation.md#windows-best-effort)); under WSL, use the
+Linux install. Each fence language you use needs its interpreter on `PATH`.
 
 ```sh
 brew install Tarektouati/tap/made                                                   # Homebrew

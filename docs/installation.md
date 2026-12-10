@@ -14,9 +14,35 @@ completion. [← Back to README](../README.md)
 **macOS and Linux** are fully supported. Release binaries (and the Homebrew cask)
 are built for `darwin` and `linux` on `amd64` and `arm64`.
 
-**Windows** builds and runs via `go install`, but it has no POSIX process groups:
-cancelling a task (Ctrl-C) kills the interpreter only, so processes spawned by the
-script may outlive it.
+**Windows** is best-effort; see below. Under WSL, `made` is a Linux program: use the
+Linux release and everything on this page applies.
+
+### Windows (best-effort)
+
+Best-effort means `made` is kept building and passing its tests on Windows, but no
+release binaries are published and a cancelled task's processes are not torn down as
+on macOS and Linux.
+
+- **Install with `go install`** (see [below](#installing)). CI builds `windows/amd64`
+  and runs the whole test suite on a Windows runner.
+- **No release archive.** There is no Windows download on the releases page, so
+  `install.sh`, Homebrew and proto do not install it, and there is no Scoop or
+  winget package. `made self-update` exits with `3` and prints the `go install`
+  command to update with instead.
+- **Interpreters** are looked up on `PATH` with `PATHEXT` (see
+  [Languages](languages.md)). Scripts run as written: a `bash` fence needs a Windows
+  `bash`, such as Git Bash's. Put its `bin` directory before `C:\Windows\System32`
+  on `PATH`, because the `bash.exe` there is the WSL launcher.
+- **Cancelling a task kills the interpreter only.** Windows has no process groups, so
+  on Ctrl-C, Ctrl-Break or a closed console window `made` kills the interpreter at
+  once, with no grace period. It does not track the processes the script started.
+  Those attached to the same console receive the console's Ctrl-C themselves and
+  usually exit. Ones that ignore it, or that run detached or without a console,
+  keep running. So do all of the task's processes if `made` itself is killed. Have
+  scripts wait for and stop their own children, or stop a leftover tree with
+  `taskkill /T /F /PID <pid>`.
+- **No ownership check.** A Madefile found in a parent directory is used without the
+  owner and permission check of the [trust model](../SECURITY.md#trust-model).
 
 ## Installing
 
@@ -67,6 +93,8 @@ from source with `go install` or verify the release yourself.
 go install github.com/Tarektouati/made@latest
 ```
 
+This is the way to install `made` on [Windows](#windows-best-effort).
+
 ## Updating
 
 ```sh
@@ -106,7 +134,7 @@ tool's bookkeeping. `made self-update` prints the command to use and exits with 
 | Homebrew | the binary is under a Homebrew `Cellar` or `Caskroom` directory | `brew upgrade Tarektouati/tap/made` |
 | `go install` | the binary is in `GOBIN` or `GOPATH/bin` (from the environment; `GOPATH` defaults to `~/go`), or was built from the module without the release version stamp | `go install github.com/Tarektouati/made@latest` |
 | Development build | the version is `dev`, a pre-release or a pseudo-version such as `v0.6.1-0.20260101000000-abcdef123456` | `go install github.com/Tarektouati/made@latest` |
-| Windows (and other platforms without a release archive) | the platform | `go install github.com/Tarektouati/made@latest` |
+| [Windows](#windows-best-effort) (and other platforms without a release archive) | the platform | `go install github.com/Tarektouati/made@latest` |
 
 If the binary's directory is not writable (for example `/usr/local/bin`), it fails
 with exit code `4` before downloading anything, and suggests `sudo made self-update`
