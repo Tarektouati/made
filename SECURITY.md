@@ -49,6 +49,36 @@ To update, run `made self-update`, or use the command for how you installed it
 (`brew upgrade Tarektouati/tap/made`, `go install github.com/Tarektouati/made@latest`
 or `install.sh`). See [Updating](docs/installation.md#updating).
 
+## Release integrity
+
+From the first release after `v0.8.0`, `checksums.txt` of every release is signed
+with [minisign](https://jedisct1.github.io/minisign/) (`checksums.txt.minisig`), with
+the trusted comment `made <tag> checksums.txt`. `made self-update` verifies it with the
+public key built into the binary before it downloads the archive, and fails closed;
+`install.sh` verifies it when `minisign` is installed (always, with
+`MADE_VERIFY=require`). The public key is `MINISIGN_PUBKEY` in
+[`install.sh`](install.sh) and `releasePublicKey` in
+[`internal/selfupdate/keys.go`](internal/selfupdate/keys.go); a test keeps them equal.
+Each archive also gets a GitHub build provenance attestation and an SPDX SBOM. How to
+check all of them by hand: [Verifying a release](docs/installation.md#verifying-a-release).
+
+How the key is kept and what that protects against:
+
+- The secret key and its password are secrets of the `release` GitHub environment,
+  which only `v*` tags can deploy to and which waits for the maintainer's approval, so
+  a pushed tag or a changed workflow cannot sign without it. The key also has an
+  offline backup.
+- A stolen release upload token, or a release asset replaced afterwards, is caught:
+  the signature no longer matches. Someone able to approve the release deployment
+  (the maintainer's account) can still sign; the attestation then still names the
+  workflow run that built the release.
+- There is no revocation for binaries already installed. To rotate the key, one
+  release ships with both keys trusted and later releases are signed with the new
+  one. A compromised key is announced in a security advisory, with the release that
+  stops trusting it.
+- Releases `v0.8.0` and older are not signed; `made self-update` installs them only
+  with `--allow-unsigned`.
+
 ## Reporting a vulnerability
 
 Please report vulnerabilities privately, not in a public issue, pull request or
