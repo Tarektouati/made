@@ -66,11 +66,11 @@ Installs the latest release for macOS or Linux (`amd64`/`arm64`) into
 installed), using `sudo` when that directory is not
 writable. If `sudo` is missing or fails (for example with no terminal to prompt on),
 it installs into `~/.local/bin` instead. Set `MADE_VERSION` to pin a release
-(`v0.8.0`, `0.8.0`, or `latest`) and `MADE_INSTALL_DIR` to change the target
+(`v0.9.0`, `0.9.0`, or `latest`) and `MADE_INSTALL_DIR` to change the target
 directory; give it as an absolute path (`$HOME/bin`, not a quoted `~/bin`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | MADE_VERSION=v0.8.0 MADE_INSTALL_DIR="$HOME/bin" sh
+curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | MADE_VERSION=v0.9.0 MADE_INSTALL_DIR="$HOME/bin" sh
 ```
 
 The script downloads only over HTTPS with TLS 1.2 or later and refuses a redirect to
