@@ -9,7 +9,6 @@
 package main
 
 import (
-	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -17,14 +16,10 @@ import (
 	"io/fs"
 	"os"
 	"os/exec"
-	"os/signal"
 	"path/filepath"
 	"runtime/debug"
-	"slices"
 	"strings"
-	"sync"
 	"syscall"
-	"text/tabwriter"
 	"time"
 
 	"github.com/Tarektouati/made/internal/completion"
@@ -71,17 +66,6 @@ func withinParseTimeout[T any](parse func() T) (T, error) {
 	}
 }
 
-// madefileTemplate is the body `made init` writes: a short header and one example
-// task, valid as is. initTemplate prepends the version note.
-const madefileTemplate = "# Tasks\n\n" +
-	"Tasks for this project. Run `made` to list them,\n" +
-	"or `made <task>` to run one.\n\n" +
-	"### hello\n" +
-	"Prints a friendly greeting.\n" +
-	"```bash\n" +
-	"echo hello\n" +
-	"```\n"
-
 // version is set at release time via -ldflags "-X main.version=<version>", with or
 // without the leading "v".
 var version = ""
@@ -108,25 +92,6 @@ func normalizeVersion(v string) string {
 	}
 	return v
 }
-
-// initTemplate returns the file `made init` writes for made version v: the template
-// headed by an HTML comment recording v, so a Madefile says which made it was written
-// for. The comment is hidden when rendered and the parser skips it; the blank line
-// after it ends the HTML block before "# Tasks". Dev builds have no meaningful
-// version, so they get the bare template.
-func initTemplate(v string) string {
-	if v == "dev" {
-		return madefileTemplate
-	}
-	return "<!-- made " + v + " -->\n\n" + madefileTemplate
-}
-
-// selfUpdateBaseURL replaces github.com for made self-update; tests point it at a
-// local server.
-var selfUpdateBaseURL = ""
-
-// detectInstall describes the running binary for made self-update; tests replace it.
-var detectInstall = selfupdate.Current
 
 // updateCacheDir returns the directory of the new-version notice's cache; tests
 // replace it.
@@ -216,30 +181,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.BoolVar(&printSkill, "skill", false, "print a SKILL.md that teaches AI coding agents to use made, and exit")
 	// list-names is for the completion scripts and stays out of the usage text.
 	fs.BoolVar(&listNames, "list-names", false, "print task names and descriptions, tab-separated, one per line")
-	printUsage := func(w io.Writer) {
-		fmt.Fprintf(w, "Usage: made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]\n")
-		fmt.Fprintf(w, "       made [-f file] -l [--json]\n")
-		fmt.Fprintf(w, "       made [-f file] --check [--strict] [--host] [--format <%s>]\n", formatNames("|"))
-		fmt.Fprintf(w, "       made init [--force]\n")
-		fmt.Fprintf(w, "       made completion <%s>\n", strings.Join(completion.Shells, "|"))
-		fmt.Fprintf(w, "       made self-update [vX.Y.Z] [--dry-run] [--allow-unsigned]\n")
-		fmt.Fprintf(w, "       made --skill\n\n")
-		fmt.Fprintf(w, "Run a task defined as an H3 heading + code block in a Markdown file.\n")
-		fmt.Fprintf(w, "`made init` creates a starter Madefile.md in the current directory;\n")
-		fmt.Fprintf(w, "--force overwrites an existing one.\n")
-		fmt.Fprintf(w, "`made completion <shell>` prints a shell completion script.\n")
-		fmt.Fprintf(w, "`made self-update` replaces made with the latest release (or vX.Y.Z).\n")
-		fmt.Fprintf(w, "`made --check` reports problems in the task file without running anything.\n")
-		fmt.Fprintf(w, "`made --dry-run task` shows what the task would run without running it.\n")
-		fmt.Fprintf(w, "`made --skill > SKILL.md` saves an agent skill for AI coding agents.\n\n")
-		printOptions(w, fs, mainOptions)
-	}
 	// The usage is printed below so that help can go to stdout.
 	fs.Usage = func() {}
 	if err := fs.Parse(args); err != nil {
 		// Keep the exit codes flag.ExitOnError used: 0 for -h/-help, 2 for a bad flag.
 		if errors.Is(err, flag.ErrHelp) {
-			printUsage(stdout)
+			printUsage(stdout, fs)
 			return 0
 		}
 		fmt.Fprintf(stderr, "made: %s (see made --help)\n", flagError(fs, args, err))
@@ -348,30 +295,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintf(stderr, "made: init does not take %s\n", f)
 			return 2
 		}
-		var force bool
-		ifs := flag.NewFlagSet("made init", flag.ContinueOnError)
-		ifs.SetOutput(io.Discard)
-		ifs.BoolVar(&force, "force", false, "overwrite an existing Madefile in the current directory")
-		printInitUsage := func(w io.Writer) {
-			fmt.Fprintf(w, "Usage: made init [--force]\n\n")
-			fmt.Fprintf(w, "Create a starter %s in the current directory.\n\n", discover.Names[0])
-			printOptions(w, ifs, initOptions)
-		}
-		ifs.Usage = func() {}
-		initArgs := fs.Args()[1:]
-		if err := ifs.Parse(initArgs); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				printInitUsage(stdout)
-				return 0
-			}
-			fmt.Fprintf(stderr, "made: %s (see made init --help)\n", flagError(ifs, initArgs, err))
-			return 2
-		}
-		if ifs.NArg() > 0 {
-			fmt.Fprintln(stderr, "made: init takes no arguments")
-			return 2
-		}
-		return initMadefile(stdout, stderr, force)
+		return runInit(fs.Args()[1:], stdout, stderr)
 	}
 
 	// completion is reserved like init: it prints a script and needs no task file.
@@ -539,23 +463,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return printDryRun(stdout, stderr, file, task, cmd)
 	}
 
-	sigs := []os.Signal{syscall.SIGTERM}
-	// Subscribing un-ignores a signal, also for the task, so leave one alone when it is
-	// already ignored: SIGHUP under nohup (otherwise logging out would tear down the
-	// task), SIGINT and SIGQUIT in a background job of a non-interactive shell.
-	for _, sig := range []os.Signal{os.Interrupt, syscall.SIGHUP} {
-		if !signal.Ignored(sig) {
-			sigs = append(sigs, sig)
-		}
-	}
-	// The Go runtime replaces an inherited SIG_IGN for SIGQUIT before main runs, so it
-	// cannot be seen; shells ignore it together with SIGINT, so follow SIGINT.
-	if signal.Ignored(os.Interrupt) {
-		signal.Ignore(syscall.SIGQUIT)
-	} else {
-		sigs = append(sigs, syscall.SIGQUIT)
-	}
-	ctx, force, stop, received := notifySignal(sigs...)
+	ctx, force, stop, received := notifySignal(taskSignals()...)
 	defer stop()
 
 	runErr := runner.Run(ctx, force, task, dir, taskArgs)
@@ -635,339 +543,6 @@ func printDryRun(stdout, stderr io.Writer, file string, t task.Task, c runner.Co
 	return 0
 }
 
-// signalReceived is the cancellation cause of a notifySignal context.
-type signalReceived struct{ sig os.Signal }
-
-func (s signalReceived) Error() string { return s.sig.String() + " signal received" }
-
-// Signal reports the signal to runner.Run, which tears a task down differently when the
-// terminal itself sent it.
-func (s signalReceived) Signal() os.Signal { return s.sig }
-
-// notifySignal is signal.NotifyContext that also remembers which signal arrived and
-// lets a second one force teardown; see watchSignals. stop also releases the signal
-// handler.
-func notifySignal(sigs ...os.Signal) (ctx context.Context, force <-chan struct{}, stop func(), received func() os.Signal) {
-	ch := make(chan os.Signal, 2)
-	signal.Notify(ch, sigs...)
-	ctx, force, unwatch, received := watchSignals(ch)
-	return ctx, force, func() { signal.Stop(ch); unwatch() }, received
-}
-
-// watchSignals cancels ctx on the first value from ch, and received reports that
-// signal (nil if none came). force is closed by a second value, so a second Ctrl-C can
-// skip the task's grace period. stop releases the watching goroutine and ctx; it is
-// safe to call more than once.
-func watchSignals(ch <-chan os.Signal) (ctx context.Context, force <-chan struct{}, stop func(), received func() os.Signal) {
-	ctx, cancel := context.WithCancelCause(context.Background())
-	forceCh := make(chan struct{})
-	quit := make(chan struct{})
-	go func() {
-		select {
-		case s := <-ch:
-			cancel(signalReceived{s})
-		case <-quit:
-			return
-		}
-		select {
-		case <-ch:
-			close(forceCh)
-		case <-quit:
-		}
-	}()
-	var once sync.Once
-	stop = func() {
-		once.Do(func() {
-			close(quit)
-			cancel(nil)
-		})
-	}
-	received = func() os.Signal {
-		var s signalReceived
-		if errors.As(context.Cause(ctx), &s) {
-			return s.sig
-		}
-		return nil
-	}
-	return ctx, forceCh, stop, received
-}
-
-// initMadefile writes the init template (see initTemplate) to Madefile.md in the current directory and
-// returns the exit code. Existing files are matched against discover.Names exactly, and
-// only regular files count, like discover.Resolve; parent directories are not searched, so a nested Madefile can be
-// created on purpose. When one already exists, it refuses (exit 1) unless force is
-// set; with force it overwrites the highest-priority existing file in place, keeping
-// its name, and leaves any other Madefiles there untouched.
-func initMadefile(stdout, stderr io.Writer, force bool) int {
-	cwd, err := os.Getwd()
-	if err != nil {
-		fmt.Fprintf(stderr, "made: cannot determine current directory: %s\n", display.EscapeErr(err))
-		return 1
-	}
-	entries, err := os.ReadDir(cwd)
-	if err != nil {
-		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Escape(cwd), display.EscapeErr(err))
-		return 1
-	}
-	var present []string // in discover.Names priority order
-	for _, n := range discover.Names {
-		if slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == n }) && isRegularFile(n) {
-			present = append(present, n)
-		}
-	}
-
-	if len(present) == 0 {
-		// O_EXCL never overwrites, even if a file appeared since the check or the
-		// filesystem folds case.
-		name := discover.Names[0]
-		if err := writeTemplate(name, os.O_CREATE|os.O_EXCL); err != nil {
-			if kind, ok := notRegular(name); ok {
-				if kind != "" {
-					kind = " (" + kind + ")"
-				}
-				fmt.Fprintf(stderr, "made: cannot create %s: it exists and is not a regular file%s; remove it first\n", name, kind)
-				return 1
-			}
-			fmt.Fprintf(stderr, "made: cannot create %s: %s\n", name, display.EscapeErr(err))
-			return 1
-		}
-		fmt.Fprintf(stdout, "made: created %s\n", name)
-		return 0
-	}
-
-	target := present[0]
-	if !force {
-		fmt.Fprintf(stderr, "made: %s already exists in %s (use made init --force to overwrite it)\n", target, display.Escape(cwd))
-		return 1
-	}
-	if len(present) > 1 {
-		fmt.Fprintf(stderr, "made: also found %s; left unchanged\n", strings.Join(present[1:], ", "))
-	}
-	if isSymlink(target) {
-		fmt.Fprintf(stderr, "made: %s is a symlink (refusing to overwrite)\n", target)
-		return 1
-	}
-	// No O_CREATE: overwrite the file that is there, never create one under a
-	// different case. O_NOFOLLOW (on unix) refuses the path if it becomes
-	// a symlink between the check above and open.
-	if err := writeTemplate(target, os.O_TRUNC|initForceNoFollow); err != nil {
-		if isSymlink(target) {
-			fmt.Fprintf(stderr, "made: %s is a symlink (refusing to overwrite)\n", target)
-			return 1
-		}
-		fmt.Fprintf(stderr, "made: cannot write %s: %s\n", target, display.EscapeErr(err))
-		return 1
-	}
-	fmt.Fprintf(stdout, "made: overwrote %s\n", target)
-	return 0
-}
-
-// selfUpdate runs made self-update with args, the words after "self-update", and
-// returns the exit code: 0 when made was updated or already current, or for a dry
-// run; 2 for a usage error; otherwise one of the selfupdate.Exit codes. The version
-// and the flags may come in any order.
-func selfUpdate(args []string, stdout, stderr io.Writer) int {
-	var dryRun, allowUnsigned bool
-	sfs := flag.NewFlagSet("made self-update", flag.ContinueOnError)
-	sfs.SetOutput(io.Discard)
-	sfs.BoolVar(&dryRun, "dry-run", false, "print what would happen without changing anything")
-	sfs.BoolVar(&allowUnsigned, "allow-unsigned", false, "install a release from "+selfupdate.LastUnsignedVersion+" or older, which is not signed, with the checksum check only")
-	sfs.Usage = func() {}
-	var versions []string
-	for rest := args; ; {
-		if err := sfs.Parse(rest); err != nil {
-			if errors.Is(err, flag.ErrHelp) {
-				fmt.Fprintf(stdout, "Usage: made self-update [vX.Y.Z] [--dry-run] [--allow-unsigned]\n\n")
-				fmt.Fprintf(stdout, "Replace made with the latest release, or with release vX.Y.Z (which may be older).\n")
-				fmt.Fprintf(stdout, "The release's checksums.txt must be signed with the made release key.\n")
-				fmt.Fprintf(stdout, "Installs from Homebrew or go install are left to those tools.\n\n")
-				printOptions(stdout, sfs, selfUpdateOptions)
-				return 0
-			}
-			fmt.Fprintf(stderr, "made: %s (see made self-update --help)\n", flagError(sfs, rest, err))
-			return 2
-		}
-		if sfs.NArg() == 0 {
-			break
-		}
-		// Parse stops at the first word that is not a flag, or after "--", which ends
-		// the flags for good.
-		if i := len(rest) - sfs.NArg() - 1; i >= 0 && rest[i] == "--" {
-			versions = append(versions, sfs.Args()...)
-			break
-		}
-		versions = append(versions, sfs.Arg(0))
-		rest = sfs.Args()[1:]
-	}
-	if len(versions) > 1 {
-		fmt.Fprintln(stderr, "made: self-update takes at most one version")
-		return 2
-	}
-	target := ""
-	if len(versions) == 1 && versions[0] != "latest" {
-		// A pre-release would be installed as a development build, which made
-		// self-update then refuses to replace.
-		var err error
-		if target, err = selfupdate.NormalizeTag(versions[0]); err != nil || !selfupdate.IsRelease(target) {
-			fmt.Fprintf(stderr, "made: invalid version %q: give a release such as v1.2.3\n", versions[0])
-			return 2
-		}
-	}
-
-	in := detectInstall(resolveVersion(), version != "")
-	if m := selfupdate.Detect(in); m != selfupdate.Manual {
-		fmt.Fprintf(stderr, "made: %s\n", display.Escape(selfupdate.Refusal(m, in)))
-		return selfupdate.ExitNotSelfUpdatable
-	}
-
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
-	defer stop()
-	u := selfupdate.Updater{
-		Client:        selfupdate.Client{BaseURL: selfUpdateBaseURL},
-		Exe:           in.Exe,
-		Current:       in.Version,
-		Target:        target,
-		GOOS:          in.GOOS,
-		GOARCH:        in.GOARCH,
-		DryRun:        dryRun,
-		AllowUnsigned: allowUnsigned,
-		Stdout:        stdout,
-		Stderr:        stderr,
-	}
-	if err := u.Run(ctx); err != nil {
-		fmt.Fprintf(stderr, "made: %s\n", display.EscapeErr(err))
-		code := selfupdate.ExitFailure
-		var ue *selfupdate.Error
-		if errors.As(err, &ue) {
-			code = ue.Code
-			if ue.Hint != "" {
-				fmt.Fprintf(stderr, "made: hint: %s\n", ue.Hint)
-			}
-		}
-		return code
-	}
-	return 0
-}
-
-// notRegular reports whether path exists (without following a symlink) and does not
-// lead to a regular file, with what it is when that is a directory or a symlink to
-// nothing or to a directory, for display.
-func notRegular(path string) (kind string, ok bool) {
-	info, err := os.Lstat(path)
-	if err != nil || info.Mode().IsRegular() {
-		return "", false
-	}
-	if info.IsDir() {
-		return "a directory", true
-	}
-	if info.Mode()&os.ModeSymlink == 0 {
-		return "", true
-	}
-	target, err := os.Stat(path)
-	switch {
-	case errors.Is(err, fs.ErrNotExist):
-		if dest, lerr := os.Readlink(path); lerr == nil {
-			return "a broken symlink to " + display.Escape(dest), true
-		}
-		return "", true
-	case err != nil:
-		return "", true
-	case target.Mode().IsRegular():
-		return "", false
-	case target.IsDir():
-		return "a symlink to a directory", true
-	}
-	return "", true
-}
-
-// writeTemplate opens name for writing with the extra open flags and writes
-// the init template for this build's version to it. New files get mode 0644.
-func writeTemplate(name string, flags int) error {
-	f, err := os.OpenFile(name, os.O_WRONLY|flags, 0o644)
-	if err != nil {
-		return err
-	}
-	_, err = io.WriteString(f, initTemplate(resolveVersion()))
-	if cerr := f.Close(); err == nil {
-		err = cerr
-	}
-	return err
-}
-
-// runCheck lints the task file at path for made --check, prints the findings to
-// stdout in format, and returns the exit code: 1 if there is an error (or, with
-// strict, a warning), otherwise 0. A file that cannot be read is reported on stderr
-// as text in every format, exit 1. explicit and trusted are as for discover.Read;
-// opts selects the optional checks.
-func runCheck(stdout, stderr io.Writer, path string, explicit bool, trusted fs.FileInfo, strict bool, opts lint.Options, format outputFormat) int {
-	var diags []lint.Diagnostic
-	source, _, err := discover.Read(path, explicit, trusted)
-	switch {
-	case errors.Is(err, discover.ErrTooLarge):
-		diags = []lint.Diagnostic{{Severity: lint.Error, Rule: "file-too-large",
-			Msg: fmt.Sprintf("file exceeds the maximum size of %d bytes", discover.MaxBytes)}}
-	case err != nil:
-		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Path(path), display.EscapeErr(pathOnlyOnce(path, err)))
-		return 1
-	default:
-		diags, err = withinParseTimeout(func() []lint.Diagnostic { return lint.Check(source, opts) })
-		if err != nil {
-			diags = []lint.Diagnostic{{Severity: lint.Error, Rule: "parse-timeout", Msg: err.Error()}}
-		}
-	}
-	var errs, warns int
-	switch format {
-	case formatJSON:
-		errs, warns = writeDiagnosticsJSON(stdout, path, diags)
-	case formatGitHub:
-		errs, warns = writeDiagnosticsGitHub(stdout, path, diags)
-	default:
-		errs, warns = printDiagnostics(stdout, path, diags)
-	}
-	if errs > 0 || (strict && warns > 0) {
-		return 1
-	}
-	return 0
-}
-
-// printDiagnostics writes one "path:line: severity: rule: message" line per finding
-// (without ":line" for a whole-file finding) and a summary, and returns the error and
-// warning counts. It prints nothing when diags is empty.
-func printDiagnostics(w io.Writer, path string, diags []lint.Diagnostic) (errs, warns int) {
-	if len(diags) == 0 {
-		return 0, 0
-	}
-	path = display.Escape(path)
-	for _, d := range diags {
-		loc := path
-		if d.Line > 0 {
-			loc = fmt.Sprintf("%s:%d", path, d.Line)
-		}
-		fmt.Fprintf(w, "%s: %s: %s: %s\n", loc, d.Severity, d.Rule, display.Sanitize(d.Msg))
-	}
-	return writeSummary(w, diags)
-}
-
-// plural formats n with noun, adding "s" unless n is 1.
-func plural(n int, noun string) string {
-	if n == 1 {
-		return "1 " + noun
-	}
-	return fmt.Sprintf("%d %ss", n, noun)
-}
-
-// isRegularFile reports whether path exists and is a regular file.
-func isRegularFile(path string) bool {
-	info, err := os.Stat(path)
-	return err == nil && info.Mode().IsRegular()
-}
-
-// isSymlink reports whether path exists and is a symlink (does not follow the link).
-func isSymlink(path string) bool {
-	info, err := os.Lstat(path)
-	return err == nil && info.Mode()&os.ModeSymlink != 0
-}
-
 // find returns the task called name, normalized like the parser normalizes headings
 // so a name typed as written in the Madefile matches.
 func find(tasks []task.Task, name string) (task.Task, bool) {
@@ -1044,110 +619,4 @@ func printNames(stdout io.Writer, tasks []task.Task) {
 		desc := display.Sanitize(strings.ReplaceAll(t.Description, "\n", " "))
 		fmt.Fprintf(stdout, "%s\t%s\n", name, desc)
 	}
-}
-
-// usageOption is one line of the options list in the usage text: an optional short
-// name, the long name, and an optional argument placeholder.
-type usageOption struct{ short, long, arg string }
-
-// mainOptions are the flags shown by made --help, in display order. Flags left out
-// (list-names) stay hidden.
-var mainOptions = []usageOption{
-	{short: "f", long: "file", arg: "file"},
-	{long: "no-chdir"},
-	{long: "dry-run"},
-	{long: "check"},
-	{long: "strict"},
-	{long: "host"},
-	{short: "l", long: "list"},
-	{long: "format", arg: "format"},
-	{long: "json"},
-	{short: "V", long: "version"},
-	{long: "skill"},
-	{short: "h", long: "help"},
-}
-
-// initOptions are the flags shown by made init --help.
-var initOptions = []usageOption{
-	{long: "force"},
-	{short: "h", long: "help"},
-}
-
-// selfUpdateOptions are the flags shown by made self-update --help.
-var selfUpdateOptions = []usageOption{
-	{long: "dry-run"},
-	{long: "allow-unsigned"},
-	{short: "h", long: "help"},
-}
-
-// flagError describes err, the error fs.Parse(args) returned, naming the flag as it
-// was typed (flag's own errors drop a dash from --name). Parse leaves fs.Args() just
-// past the failing argument, except for bad syntax such as ---x, which it rejects
-// before consuming it.
-func flagError(fs *flag.FlagSet, args []string, err error) string {
-	rest := fs.Args()
-	if strings.HasPrefix(err.Error(), "bad flag syntax") && len(rest) > 0 {
-		return "unknown flag " + display.Escape(rest[0])
-	}
-	var arg string
-	if i := len(args) - len(rest) - 1; i >= 0 {
-		arg = args[i]
-	}
-	typed, _, hasValue := strings.Cut(arg, "=")
-	f := fs.Lookup(strings.TrimPrefix(strings.TrimPrefix(typed, "-"), "-"))
-	typed = display.Escape(typed)
-	switch {
-	case f == nil:
-		return "unknown flag " + typed
-	case !hasValue && !isBoolFlag(f):
-		return "flag " + typed + " needs an argument"
-	default:
-		return "invalid value for flag " + typed
-	}
-}
-
-// isBoolFlag reports whether f takes no argument, like -l.
-func isBoolFlag(f *flag.Flag) bool {
-	b, ok := f.Value.(interface{ IsBoolFlag() bool })
-	return ok && b.IsBoolFlag()
-}
-
-// printOptions writes opts as an aligned "-s, --long <arg>  description" list. The
-// description is the usage registered on fs for the long name; help is built into
-// package flag and has no registration.
-func printOptions(w io.Writer, fs *flag.FlagSet, opts []usageOption) {
-	fmt.Fprintln(w, "Options:")
-	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	for _, o := range opts {
-		names := "    --" + o.long
-		if o.short != "" {
-			names = "-" + o.short + ", --" + o.long
-		}
-		if o.arg != "" {
-			names += " <" + o.arg + ">"
-		}
-		desc := "print this help and exit"
-		if f := fs.Lookup(o.long); f != nil {
-			desc = f.Usage
-		}
-		fmt.Fprintf(tw, "  %s\t%s\n", names, desc)
-	}
-	_ = tw.Flush()
-}
-
-// firstSetFlag returns the first flag set on fs's command line, written as "-x" or
-// "--name", skipping the names in except; it returns "" if there is none.
-func firstSetFlag(fs *flag.FlagSet, except ...string) string {
-	var name string
-	fs.Visit(func(f *flag.Flag) {
-		if name != "" || slices.Contains(except, f.Name) {
-			return
-		}
-		if len(f.Name) == 1 {
-			name = "-" + f.Name
-		} else {
-			name = "--" + f.Name
-		}
-	})
-	return name
 }
