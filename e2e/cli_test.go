@@ -630,6 +630,20 @@ func TestUnknownTask(t *testing.T) {
 	}
 }
 
+func TestUnknownTaskSuggestion(t *testing.T) {
+	dir := writeTasks(t, "Madefile.md", madefileMD)
+	stdout, stderr, code := runMade(t, dir, "say-helo")
+	if code != 1 {
+		t.Fatalf("exit = %d, want 1", code)
+	}
+	if want := "made: unknown task \"say-helo\"\nmade: hint: did you mean \"say-hello\"?\n\n"; stderr != want {
+		t.Errorf("stderr = %q, want %q", stderr, want)
+	}
+	if !strings.HasPrefix(stdout, "Tasks in ") {
+		t.Errorf("stdout = %q, want the task list", stdout)
+	}
+}
+
 func TestMissingFile(t *testing.T) {
 	dir := t.TempDir()
 	mkdir(t, filepath.Join(dir, ".git")) // repo boundary: keep the search inside dir

@@ -161,7 +161,15 @@ Tasks in Madefile.md:
   bench      Benchmarks the working tree against a base ref (default origin/main): Go benchmarks (benchstat), CLI timings (hyperfine) and binary size. Needs hyperfine and benchstat on PATH. Usage: made bench [base-ref] [out-dir].
 ```
 
-Running an unknown task:
+A mistyped task name gets a suggestion, before the list of tasks:
+
+```
+$ made biuld
+made: unknown task "biuld"
+made: hint: did you mean "build"?
+```
+
+Running an unknown task with no close match:
 
 ```
 $ made deploy
