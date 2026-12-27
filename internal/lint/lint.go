@@ -46,8 +46,8 @@ type Diagnostic struct {
 // using one is documentation that happens to sit under an H3 heading.
 var docsLangs = []string{"markdown", "md", "text", "txt", "plaintext", "console", "output"}
 
-// reservedNames are task names made handles itself, so the task never runs.
-var reservedNames = []string{"init", "completion", "self-update"}
+// ReservedNames are task names made handles itself, so the task never runs.
+var ReservedNames = []string{"init", "completion", "self-update"}
 
 // Options selects the optional checks of Check.
 type Options struct {
@@ -86,7 +86,7 @@ func Check(src []byte, opts Options) []Diagnostic {
 		case t.Altered:
 			add(t.Line, Warning, "name-altered", "heading %q is read as task %q; HTML tags and images are not part of names", t.Raw, t.Name)
 		}
-		if slices.Contains(reservedNames, t.Name) {
+		if slices.Contains(ReservedNames, t.Name) {
 			add(t.Line, Error, "unreachable-name", "task %q cannot be run: made %s is reserved", t.Name, t.Name)
 		} else if strings.HasPrefix(t.Name, "-") {
 			add(t.Line, Warning, "unreachable-name", "task %q starts with \"-\": run it as made -- %s (plain made %s and completion won't work)", t.Name, t.Name, t.Name)

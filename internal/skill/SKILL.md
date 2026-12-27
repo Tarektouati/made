@@ -112,7 +112,8 @@ exit `0` means the task would start. There is no JSON form.
 ### Errors and exit codes
 
 - A task's exit code is `made`'s exit code; `128+n` when killed by signal n.
-- `1`: unknown task; no, unreadable or refused Madefile; unsupported fence
+- `1`: unknown task (stderr may add `did you mean "build"?`; the task list is on
+  stdout); no, unreadable or refused Madefile; unsupported fence
   language; empty code block. Also `made --check` when it finds errors (or
   warnings, with `--strict`): then stdout still holds the report.
 - `2`: usage error (bad flag or combination).
