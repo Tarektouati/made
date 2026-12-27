@@ -21,16 +21,14 @@ import (
 	"path/filepath"
 	"runtime/debug"
 	"slices"
-	"strconv"
 	"strings"
 	"sync"
 	"syscall"
 	"text/tabwriter"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/Tarektouati/made/internal/completion"
+	"github.com/Tarektouati/made/internal/display"
 	"github.com/Tarektouati/made/internal/lint"
 	"github.com/Tarektouati/made/internal/parser"
 	"github.com/Tarektouati/made/internal/runner"
@@ -39,7 +37,6 @@ import (
 	"github.com/Tarektouati/made/internal/task"
 	"github.com/Tarektouati/made/internal/updatecheck"
 	"golang.org/x/term"
-	"golang.org/x/text/width"
 )
 
 // madefileNames are the task file names discovered without -f, highest priority first.
@@ -270,7 +267,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		}
 		// A partly written SKILL.md must not pass for a whole one.
 		if _, err := stdout.Write(skill.Render(resolveVersion())); err != nil {
-			fmt.Fprintf(stderr, "made: writing skill: %s\n", escapeErr(err))
+			fmt.Fprintf(stderr, "made: writing skill: %s\n", display.EscapeErr(err))
 			return 1
 		}
 		return 0
@@ -431,17 +428,17 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	res, err := resolveFile(file)
 	for _, s := range res.skipped {
-		fmt.Fprintf(stderr, "made: skipping %s: %s\n", escapeDisplay(s.path), escapeErr(s.err))
+		fmt.Fprintf(stderr, "made: skipping %s: %s\n", display.Escape(s.path), display.EscapeErr(s.err))
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
+		fmt.Fprintf(stderr, "made: %s\n", display.EscapeErr(err))
 		if ue := (*untrustedError)(nil); errors.As(err, &ue) {
-			fmt.Fprintf(stderr, "made: hint: if you trust it, make it yours and not writable by others (chmod go-w), or run it deliberately with made -f %s\n", shellQuotePath(ue.path))
+			fmt.Fprintf(stderr, "made: hint: if you trust it, make it yours and not writable by others (chmod go-w), or run it deliberately with made -f %s\n", display.ShellQuotePath(ue.path))
 		}
 		return 1
 	}
 	if len(res.others) > 0 && !listNames {
-		fmt.Fprintf(stderr, "made: using %s (also found %s)\n", escapeDisplay(res.path), strings.Join(res.others, ", "))
+		fmt.Fprintf(stderr, "made: using %s (also found %s)\n", display.Escape(res.path), strings.Join(res.others, ", "))
 	}
 	file = res.path
 
@@ -453,7 +450,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// fail at once rather than block or read the terminal.
 	source, regular, err := readMadefile(file, res.explicit && !listNames, res.trusted)
 	if err != nil {
-		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", displayPath(file), escapeErr(pathOnlyOnce(file, err)))
+		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Path(file), display.EscapeErr(pathOnlyOnce(file, err)))
 		return 1
 	}
 
@@ -470,12 +467,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	}
 	tasks := out.tasks
 	if nest := (*parser.NestingError)(nil); errors.As(err, &nest) {
-		fmt.Fprintf(stderr, "made: cannot parse %s: line %d: %s\n", escapeDisplay(file), nest.Line, escapeErr(err))
-		fmt.Fprintf(stderr, "made: hint: flatten the lists or blockquotes on that line or indent it less (lines in code blocks count too); run made --check -f %s\n", shellQuotePath(file))
+		fmt.Fprintf(stderr, "made: cannot parse %s: line %d: %s\n", display.Escape(file), nest.Line, display.EscapeErr(err))
+		fmt.Fprintf(stderr, "made: hint: flatten the lists or blockquotes on that line or indent it less (lines in code blocks count too); run made --check -f %s\n", display.ShellQuotePath(file))
 		return 1
 	}
 	if err != nil {
-		fmt.Fprintf(stderr, "made: cannot parse %s: %s\n", escapeDisplay(file), escapeErr(err))
+		fmt.Fprintf(stderr, "made: cannot parse %s: %s\n", display.Escape(file), display.EscapeErr(err))
 		return 1
 	}
 
@@ -497,7 +494,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	runTask := !list && fs.NArg() > 0
 	// Before runnableTasks, so its warnings cite lines of a file already named.
 	if runTask && res.fromParent && len(res.others) == 0 { // the duplicate note already named it
-		fmt.Fprintf(stderr, "made: using %s\n", escapeDisplay(file))
+		fmt.Fprintf(stderr, "made: using %s\n", display.Escape(file))
 	}
 	tasks = runnableTasks(stderr, tasks)
 
@@ -505,7 +502,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		if outFormat == formatJSON {
 			writeTasksJSON(stdout, file, tasks)
 			if len(tasks) == 0 {
-				fmt.Fprintf(stderr, "made: no tasks found in %s\n", escapeDisplay(file))
+				fmt.Fprintf(stderr, "made: no tasks found in %s\n", display.Escape(file))
 			}
 			return 0
 		}
@@ -527,7 +524,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	if !noChdir && regular {
 		abs, err := filepath.Abs(file)
 		if err != nil {
-			fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
+			fmt.Fprintf(stderr, "made: %s\n", display.EscapeErr(err))
 			return 1
 		}
 		dir = filepath.Dir(abs)
@@ -592,7 +589,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 // did not start and returns made's exit code for it: 127 or 126 for an interpreter that
 // is missing or cannot be executed, 126 for arguments too large to start, otherwise 1.
 func reportRunError(stderr io.Writer, err error) int {
-	fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
+	fmt.Fprintf(stderr, "made: %s\n", display.EscapeErr(err))
 	var interpErr *runner.InterpreterError
 	var argErr *runner.ArgLimitError
 	switch {
@@ -608,7 +605,7 @@ func reportRunError(stderr io.Writer, err error) int {
 // file and the task's line, the working directory (the current one when c.Dir is
 // empty), the interpreter, its argv one element per line with the script shown as
 // <script>, and then the script argument itself. Everything is escaped for the
-// terminal (see escapeDisplay); the script keeps its newlines and tabs.
+// terminal (see display.Escape); the script keeps its newlines and tabs.
 func printDryRun(stdout, stderr io.Writer, file string, t task.Task, c runner.Command) int {
 	if abs, err := filepath.Abs(file); err == nil {
 		file = abs
@@ -617,26 +614,26 @@ func printDryRun(stdout, stderr io.Writer, file string, t task.Task, c runner.Co
 	if dir == "" {
 		wd, err := os.Getwd()
 		if err != nil {
-			fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
+			fmt.Fprintf(stderr, "made: %s\n", display.EscapeErr(err))
 			return 1
 		}
 		dir = wd
 	}
 	var b strings.Builder
-	fmt.Fprintf(&b, "file:        %s:%d\n", displayPath(file), t.Line)
-	fmt.Fprintf(&b, "task:        %s\n", displayPath(t.Name))
-	fmt.Fprintf(&b, "dir:         %s\n", displayPath(dir))
-	fmt.Fprintf(&b, "interpreter: %s\n", displayPath(c.Path))
+	fmt.Fprintf(&b, "file:        %s:%d\n", display.Path(file), t.Line)
+	fmt.Fprintf(&b, "task:        %s\n", display.Path(t.Name))
+	fmt.Fprintf(&b, "dir:         %s\n", display.Path(dir))
+	fmt.Fprintf(&b, "interpreter: %s\n", display.Path(c.Path))
 	b.WriteString("argv:\n")
 	for i, a := range c.Args {
-		s := displayPath(a)
+		s := display.Path(a)
 		if i == c.ScriptIndex {
 			s = "<script>"
 		}
 		fmt.Fprintf(&b, "  %s\n", s)
 	}
 	b.WriteString("script:\n")
-	script := escapeScript(c.Args[c.ScriptIndex])
+	script := display.EscapeScript(c.Args[c.ScriptIndex])
 	b.WriteString(script)
 	if !strings.HasSuffix(script, "\n") {
 		b.WriteString("\n")
@@ -711,12 +708,12 @@ func watchSignals(ch <-chan os.Signal) (ctx context.Context, force <-chan struct
 func initMadefile(stdout, stderr io.Writer, force bool) int {
 	cwd, err := os.Getwd()
 	if err != nil {
-		fmt.Fprintf(stderr, "made: cannot determine current directory: %s\n", escapeErr(err))
+		fmt.Fprintf(stderr, "made: cannot determine current directory: %s\n", display.EscapeErr(err))
 		return 1
 	}
 	entries, err := os.ReadDir(cwd)
 	if err != nil {
-		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", escapeDisplay(cwd), escapeErr(err))
+		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Escape(cwd), display.EscapeErr(err))
 		return 1
 	}
 	var present []string // in madefileNames priority order
@@ -738,7 +735,7 @@ func initMadefile(stdout, stderr io.Writer, force bool) int {
 				fmt.Fprintf(stderr, "made: cannot create %s: it exists and is not a regular file%s; remove it first\n", name, kind)
 				return 1
 			}
-			fmt.Fprintf(stderr, "made: cannot create %s: %s\n", name, escapeErr(err))
+			fmt.Fprintf(stderr, "made: cannot create %s: %s\n", name, display.EscapeErr(err))
 			return 1
 		}
 		fmt.Fprintf(stdout, "made: created %s\n", name)
@@ -747,7 +744,7 @@ func initMadefile(stdout, stderr io.Writer, force bool) int {
 
 	target := present[0]
 	if !force {
-		fmt.Fprintf(stderr, "made: %s already exists in %s (use made init --force to overwrite it)\n", target, escapeDisplay(cwd))
+		fmt.Fprintf(stderr, "made: %s already exists in %s (use made init --force to overwrite it)\n", target, display.Escape(cwd))
 		return 1
 	}
 	if len(present) > 1 {
@@ -765,7 +762,7 @@ func initMadefile(stdout, stderr io.Writer, force bool) int {
 			fmt.Fprintf(stderr, "made: %s is a symlink (refusing to overwrite)\n", target)
 			return 1
 		}
-		fmt.Fprintf(stderr, "made: cannot write %s: %s\n", target, escapeErr(err))
+		fmt.Fprintf(stderr, "made: cannot write %s: %s\n", target, display.EscapeErr(err))
 		return 1
 	}
 	fmt.Fprintf(stdout, "made: overwrote %s\n", target)
@@ -826,7 +823,7 @@ func selfUpdate(args []string, stdout, stderr io.Writer) int {
 
 	in := detectInstall(resolveVersion(), version != "")
 	if m := selfupdate.Detect(in); m != selfupdate.Manual {
-		fmt.Fprintf(stderr, "made: %s\n", escapeDisplay(selfupdate.Refusal(m, in)))
+		fmt.Fprintf(stderr, "made: %s\n", display.Escape(selfupdate.Refusal(m, in)))
 		return selfupdate.ExitNotSelfUpdatable
 	}
 
@@ -845,7 +842,7 @@ func selfUpdate(args []string, stdout, stderr io.Writer) int {
 		Stderr:        stderr,
 	}
 	if err := u.Run(ctx); err != nil {
-		fmt.Fprintf(stderr, "made: %s\n", escapeErr(err))
+		fmt.Fprintf(stderr, "made: %s\n", display.EscapeErr(err))
 		code := selfupdate.ExitFailure
 		var ue *selfupdate.Error
 		if errors.As(err, &ue) {
@@ -877,7 +874,7 @@ func notRegular(path string) (kind string, ok bool) {
 	switch {
 	case errors.Is(err, fs.ErrNotExist):
 		if dest, lerr := os.Readlink(path); lerr == nil {
-			return "a broken symlink to " + escapeDisplay(dest), true
+			return "a broken symlink to " + display.Escape(dest), true
 		}
 		return "", true
 	case err != nil:
@@ -1084,7 +1081,7 @@ func runCheck(stdout, stderr io.Writer, path string, explicit bool, trusted fs.F
 		diags = []lint.Diagnostic{{Severity: lint.Error, Rule: "file-too-large",
 			Msg: fmt.Sprintf("file exceeds the maximum size of %d bytes", maxMadefileBytes)}}
 	case err != nil:
-		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", displayPath(path), escapeErr(pathOnlyOnce(path, err)))
+		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Path(path), display.EscapeErr(pathOnlyOnce(path, err)))
 		return 1
 	default:
 		diags, err = withinParseTimeout(func() []lint.Diagnostic { return lint.Check(source, opts) })
@@ -1114,13 +1111,13 @@ func printDiagnostics(w io.Writer, path string, diags []lint.Diagnostic) (errs, 
 	if len(diags) == 0 {
 		return 0, 0
 	}
-	path = escapeDisplay(path)
+	path = display.Escape(path)
 	for _, d := range diags {
 		loc := path
 		if d.Line > 0 {
 			loc = fmt.Sprintf("%s:%d", path, d.Line)
 		}
-		fmt.Fprintf(w, "%s: %s: %s: %s\n", loc, d.Severity, d.Rule, sanitizeDisplay(d.Msg))
+		fmt.Fprintf(w, "%s: %s: %s: %s\n", loc, d.Severity, d.Rule, display.Sanitize(d.Msg))
 	}
 	return writeSummary(w, diags)
 }
@@ -1209,109 +1206,6 @@ func runnableTasks(stderr io.Writer, tasks []task.Task) []task.Task {
 	return kept
 }
 
-// sanitizeDisplay removes C0/C1 control characters, DEL, line/paragraph separators
-// and invisible formatting characters (bidi controls, zero-width space, tag
-// characters outside the England, Scotland and Wales flag sequences; see
-// parser.ReplaceInvisible) from task names, descriptions and lint messages printed to
-// the terminal. Task lookup still uses the parsed values.
-func sanitizeDisplay(s string) string {
-	s = strings.Map(func(r rune) rune {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || unicode.In(r, unicode.Zl, unicode.Zp) {
-			return -1
-		}
-		return r
-	}, s)
-	return parser.ReplaceInvisible(s, func(rune) string { return "" })
-}
-
-// escapeDisplay writes the characters sanitizeDisplay removes as Go escapes, the way
-// %q does (`\x1b`, `\a`, `\u200b`), but leaves the rest of s, backslashes included,
-// unquoted. It is for paths and error text, which must stay traceable to the real file.
-func escapeDisplay(s string) string {
-	var b strings.Builder
-	for _, r := range s {
-		if r < 0x20 || r == 0x7f || (r >= 0x80 && r <= 0x9f) || unicode.In(r, unicode.Zl, unicode.Zp) {
-			b.WriteString(escapeRune(r))
-		} else {
-			b.WriteRune(r)
-		}
-	}
-	return parser.ReplaceInvisible(b.String(), escapeRune)
-}
-
-// escapeScript is escapeDisplay for a script printed by made --dry-run: newlines and
-// tabs are kept so the script reads as written, and every other control or invisible
-// character (ESC, CR, bidi controls, zero-width space) is shown as an escape. A rune
-// some interpreter ends a line on (see scriptLineBreak) is also followed by a real
-// newline, unless one comes next anyway: python and node run the code after a lone CR
-// in a comment, which must not read as part of the comment.
-func escapeScript(s string) string {
-	var b strings.Builder
-	start := 0
-	for i := 0; i < len(s); {
-		r, n := utf8.DecodeRuneInString(s[i:])
-		next := i + n
-		if r == '\n' || r == '\t' || scriptLineBreak(r) {
-			b.WriteString(escapeDisplay(s[start:i]))
-			if r == '\n' || r == '\t' {
-				b.WriteRune(r)
-			} else {
-				b.WriteString(escapeRune(r))
-				if next < len(s) && s[next] != '\n' {
-					b.WriteByte('\n')
-				}
-			}
-			start = next
-		}
-		i = next
-	}
-	b.WriteString(escapeDisplay(s[start:]))
-	return b.String()
-}
-
-// scriptLineBreak reports whether r, other than LF, ends a line for some interpreter:
-// CR (python, node, ruby), VT and FF, NEL, and the Unicode line and paragraph
-// separators (node).
-func scriptLineBreak(r rune) bool {
-	switch r {
-	case '\r', '\v', '\f', 0x85, 0x2028, 0x2029:
-		return true
-	}
-	return false
-}
-
-// displayPath is escapeDisplay for a path, in double quotes when it is empty or
-// starts or ends with a space, which would otherwise not show in the message.
-func displayPath(p string) string {
-	s := escapeDisplay(p)
-	if p == "" || strings.TrimSpace(p) != p {
-		return `"` + s + `"`
-	}
-	return s
-}
-
-// shellQuotePath is escapeDisplay for a path used as an argument in a suggested
-// command: in single quotes, each embedded single quote closed, escaped with a
-// backslash and reopened, unless the escaped path has only characters a POSIX shell
-// takes literally.
-func shellQuotePath(p string) string {
-	s := escapeDisplay(p)
-	if s != "" && strings.IndexFunc(s, func(r rune) bool { return !shellLiteral(r) }) < 0 {
-		return s
-	}
-	return "'" + strings.ReplaceAll(s, "'", `'\''`) + "'"
-}
-
-// shellLiteral reports whether a POSIX shell takes r literally in a word. Non-ASCII
-// runes are left to escapeDisplay, which has already escaped the invisible ones.
-func shellLiteral(r rune) bool {
-	switch {
-	case r >= 0x80, 'a' <= r && r <= 'z', 'A' <= r && r <= 'Z', '0' <= r && r <= '9':
-		return true
-	}
-	return strings.ContainsRune("_-./:@%+=,", r)
-}
-
 // pathOnlyOnce returns the reason inside err when it is a *fs.PathError for path, so
 // a message that already names path does not repeat it, otherwise err.
 func pathOnlyOnce(path string, err error) error {
@@ -1322,89 +1216,22 @@ func pathOnlyOnce(path string, err error) error {
 	return err
 }
 
-// escapeRune returns r as a Go escape sequence, without quotes.
-func escapeRune(r rune) string {
-	q := strconv.QuoteRune(r)
-	return q[1 : len(q)-1]
-}
-
-// escapeErr is escapeDisplay for an error's text.
-func escapeErr(err error) string {
-	return escapeDisplay(err.Error())
-}
-
-// displayWidth approximates the number of terminal cells s occupies: East Asian wide
-// and fullwidth runes take two, combining marks, format characters (such as ZWJ) and
-// variation selectors take none, except that the emoji selector U+FE0F widens a
-// preceding one-cell rune to two. An emoji sequence takes two cells, as in terminals
-// that cluster graphemes: a skin-tone modifier after an emoji, and an emoji joined to
-// the previous one by ZWJ, add nothing beyond widening a one-cell base to two. ZWJ
-// between other runes (Indic conjuncts) does not join them.
-func displayWidth(s string) int {
-	n, last := 0, 0
-	pict, joined := false, false
-	for _, r := range s {
-		if joined {
-			joined = false
-			if isPictographic(r) {
-				if last == 1 {
-					n++
-				}
-				last = 2
-				continue
-			}
-		}
-		switch k := width.LookupRune(r).Kind(); {
-		case r == 0x200d:
-			joined = pict
-		case r >= 0x1f3fb && r <= 0x1f3ff && pict:
-			if last == 1 {
-				n++
-				last = 2
-			}
-		case r == 0xfe0f:
-			if last == 1 {
-				n++
-				last = 2
-			}
-		case unicode.In(r, unicode.Mn, unicode.Me, unicode.Cf), r >= 0xfe00 && r <= 0xfe0e:
-		case k == width.EastAsianWide, k == width.EastAsianFullwidth:
-			n += 2
-			last = 2
-			pict = isPictographic(r)
-		default:
-			n++
-			last = 1
-			pict = isPictographic(r)
-		}
-	}
-	return n
-}
-
-// isPictographic reports whether r is in a block that holds the emoji used in ZWJ
-// sequences and as skin-tone bases: Miscellaneous Technical, Miscellaneous Symbols,
-// Dingbats, Miscellaneous Symbols and Arrows, and U+1F000-1FAFF.
-func isPictographic(r rune) bool {
-	return (r >= 0x2300 && r <= 0x23ff) || (r >= 0x2600 && r <= 0x27bf) ||
-		(r >= 0x2b00 && r <= 0x2bff) || (r >= 0x1f000 && r <= 0x1faff)
-}
-
 func printTasks(stdout, stderr io.Writer, file string, tasks []task.Task) {
 	if len(tasks) == 0 {
-		fmt.Fprintf(stderr, "made: no tasks found in %s\n", escapeDisplay(file))
+		fmt.Fprintf(stderr, "made: no tasks found in %s\n", display.Escape(file))
 		return
 	}
-	fmt.Fprintf(stdout, "Tasks in %s:\n", escapeDisplay(file))
+	fmt.Fprintf(stdout, "Tasks in %s:\n", display.Escape(file))
 	names := make([]string, len(tasks))
 	widths := make([]int, len(tasks))
 	maxW := 0
 	for i, t := range tasks {
-		names[i] = sanitizeDisplay(t.Name)
-		widths[i] = displayWidth(names[i])
+		names[i] = display.Sanitize(t.Name)
+		widths[i] = display.Width(names[i])
 		maxW = max(maxW, widths[i])
 	}
 	for i, t := range tasks {
-		desc := sanitizeDisplay(strings.ReplaceAll(t.Description, "\n", " "))
+		desc := display.Sanitize(strings.ReplaceAll(t.Description, "\n", " "))
 		fmt.Fprintf(stdout, "  %s%s%s\n", names[i], strings.Repeat(" ", maxW-widths[i]+2), desc)
 	}
 }
@@ -1415,11 +1242,11 @@ func printTasks(stdout, stderr io.Writer, file string, tasks []task.Task) {
 // read would take the description of a "\tdesc" line as the name.
 func printNames(stdout io.Writer, tasks []task.Task) {
 	for _, t := range tasks {
-		name := sanitizeDisplay(t.Name)
+		name := display.Sanitize(t.Name)
 		if name == "" {
 			continue
 		}
-		desc := sanitizeDisplay(strings.ReplaceAll(t.Description, "\n", " "))
+		desc := display.Sanitize(strings.ReplaceAll(t.Description, "\n", " "))
 		fmt.Fprintf(stdout, "%s\t%s\n", name, desc)
 	}
 }
@@ -1465,7 +1292,7 @@ var selfUpdateOptions = []usageOption{
 func flagError(fs *flag.FlagSet, args []string, err error) string {
 	rest := fs.Args()
 	if strings.HasPrefix(err.Error(), "bad flag syntax") && len(rest) > 0 {
-		return "unknown flag " + escapeDisplay(rest[0])
+		return "unknown flag " + display.Escape(rest[0])
 	}
 	var arg string
 	if i := len(args) - len(rest) - 1; i >= 0 {
@@ -1473,7 +1300,7 @@ func flagError(fs *flag.FlagSet, args []string, err error) string {
 	}
 	typed, _, hasValue := strings.Cut(arg, "=")
 	f := fs.Lookup(strings.TrimPrefix(strings.TrimPrefix(typed, "-"), "-"))
-	typed = escapeDisplay(typed)
+	typed = display.Escape(typed)
 	switch {
 	case f == nil:
 		return "unknown flag " + typed

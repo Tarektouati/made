@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strings"
 
+	"github.com/Tarektouati/made/internal/display"
 	"github.com/Tarektouati/made/internal/lint"
 	"github.com/Tarektouati/made/internal/task"
 )
@@ -147,7 +148,7 @@ func writeDiagnosticsGitHub(w io.Writer, path string, diags []lint.Diagnostic) (
 			props += fmt.Sprintf(",line=%d", d.Line)
 		}
 		props += ",title=" + escapeGitHubProperty("made: "+d.Rule)
-		fmt.Fprintf(w, "::%s %s::%s\n", githubCommand(d.Severity), props, escapeGitHubData(sanitizeDisplay(d.Msg)))
+		fmt.Fprintf(w, "::%s %s::%s\n", githubCommand(d.Severity), props, escapeGitHubData(display.Sanitize(d.Msg)))
 	}
 	return writeSummary(w, diags)
 }
@@ -225,7 +226,7 @@ func resolveFormat(fs *flag.FlagSet, format string, jsonOut bool) (outputFormat,
 	})
 	switch {
 	case formatSet && jsonOut && format != string(formatJSON):
-		return "", "", "--json cannot be combined with --format " + escapeDisplay(format)
+		return "", "", "--json cannot be combined with --format " + display.Escape(format)
 	case jsonOut:
 		return formatJSON, "--json", ""
 	case !formatSet:
