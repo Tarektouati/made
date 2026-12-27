@@ -198,6 +198,7 @@ _made() {
                 __made_i=$((__made_i + 1))
                 ;;
             -f=* | -file=* | --file=*) __made_fileargs=(-f "$(__made_file_value "${__made_w#*=}")") ;;
+            -env-file | --env-file) __made_i=$((__made_i + 1)) ;;
             -format | --format)
                 __made_formatmode=1
                 __made_i=$((__made_i + 1))
@@ -250,7 +251,7 @@ _made() {
     fi
 
     case $__made_prev in
-        -f | -file | --file) return 0 ;; # file names, via complete -o default
+        -f | -file | --file | -env-file | --env-file) return 0 ;; # file names, via complete -o default
         -format | --format)
             compopt +o default 2>/dev/null || :
             COMPREPLY=($(compgen -W "text json github" -- "$__made_cur")) || :
@@ -279,12 +280,12 @@ _made() {
 
     # --dry-run needs a task: no -l, -V or subcommands.
     if ((__made_dryrun)) && [[ $__made_cur == -* ]]; then
-        COMPREPLY=($(compgen -W "-f --file --no-chdir -h --help" -- "$__made_cur")) || :
+        COMPREPLY=($(compgen -W "-f --file --env-file --no-chdir -h --help" -- "$__made_cur")) || :
         return 0
     fi
 
     if [[ $__made_cur == -* ]]; then
-        COMPREPLY=($(compgen -W "-f --file --no-chdir --dry-run --check --strict --host -l --list --format --json -V --version --skill -h --help" -- "$__made_cur")) || :
+        COMPREPLY=($(compgen -W "-f --file --env-file --no-chdir --dry-run --check --strict --host -l --list --format --json -V --version --skill -h --help" -- "$__made_cur")) || :
         return 0
     fi
 

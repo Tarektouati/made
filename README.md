@@ -78,7 +78,7 @@ made --version       # print the version
 ## CLI reference
 
 ```
-made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
+made [-f file] [--env-file path] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
 made [-f file] -l [--json]
 made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
@@ -90,6 +90,7 @@ made --skill
 | Flag | Default | Description |
 |---|---|---|
 | `-f`, `--file` | nearest `Madefile.md` | Markdown file to read tasks from: any readable file but a directory, including a pipe (`-f <(…)`, `-f /dev/stdin`), whose tasks run in the current directory. Without `-f`, `made` uses the `Madefile.md` in the current directory or the closest parent directory, up to the repository root (or `$HOME` or the filesystem root outside a repository; a parent directory's Madefile must be yours and not writable by others; see [How it works](docs/how-it-works.md)) |
+| `--env-file` | | Load variables for the task from a `.env` file, a path relative to the current directory. Variables already set win; no file is ever loaded without this flag. See [Environment files](docs/cli.md#environment-files) |
 | `--no-chdir` | | Run the task in the current directory instead of the task file's directory |
 | `--dry-run` | | Print what the task would run (file, directory, interpreter, arguments, script) without running it; see [Dry run](docs/cli.md#dry-run) |
 | `--check` | | Check the task file for problems instead of running a task; see [Checking a Madefile](docs/checking.md) |

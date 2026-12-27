@@ -163,10 +163,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var format string
 	var jsonOut bool
 	var printSkill bool
+	var envFile envFileFlag
 	fs := flag.NewFlagSet("made", flag.ContinueOnError)
 	fs.SetOutput(io.Discard) // parse errors are reported by flagError
 	fs.StringVar(&file, "file", "", "Markdown file to read tasks from (default: nearest Madefile.md, searched up to the repository root, or $HOME or the filesystem root outside a repository)")
 	fs.StringVar(&file, "f", "", "shorthand for --file")
+	fs.Var(&envFile, "env-file", "load variables for the task from a .env file; variables already set win")
 	fs.BoolVar(&noChdir, "no-chdir", false, "run the task in the current directory instead of the task file's directory")
 	fs.BoolVar(&dryRun, "dry-run", false, "print what the task would run (file, directory, interpreter, arguments, script) without running it")
 	fs.BoolVar(&check, "check", false, "check the task file for problems instead of running a task")
@@ -213,6 +215,10 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 0
 	}
 
+	if msg := envFile.usageError(); msg != "" {
+		fmt.Fprintf(stderr, "made: %s\n", msg)
+		return 2
+	}
 	if strict && !check {
 		fmt.Fprintln(stderr, "made: --strict requires --check")
 		return 2
@@ -243,7 +249,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "made: --check takes no task name")
 			return 2
 		}
-		if f := firstSetFlag(fs, "f", "file", "no-chdir", "check", "strict", "host", "format", "json"); f != "" {
+		if f := firstSetFlag(fs, "f", "file", "env-file", "no-chdir", "check", "strict", "host", "format", "json"); f != "" {
 			fmt.Fprintf(stderr, "made: --check does not take %s\n", f)
 			return 2
 		}
@@ -456,19 +462,24 @@ func run(args []string, stdout, stderr io.Writer) int {
 		taskArgs = taskArgs[1:]
 	}
 
+	env, ok := envFile.load(stderr)
+	if !ok {
+		return 1
+	}
+
 	if dryRun {
 		// runner.Run builds its process from the same Prepare, so this is what runs.
 		cmd, err := runner.Prepare(task, dir, taskArgs)
 		if err != nil {
 			return reportRunError(stderr, err)
 		}
-		return printDryRun(stdout, stderr, file, task, cmd)
+		return printDryRun(stdout, stderr, file, task, cmd, env)
 	}
 
 	ctx, force, stop, received := notifySignal(taskSignals()...)
 	defer stop()
 
-	runErr := runner.Run(ctx, force, task, dir, taskArgs)
+	runErr := runner.Run(ctx, force, task, dir, taskArgs, env.vars...)
 	// A task that handled Ctrl-C or Ctrl-\ itself and exited reports its own status, as
 	// when run from a shell. Otherwise made was interrupted like a shell would be: 128+n
 	// for the signal it received, whatever status the torn-down task ended with.
@@ -506,10 +517,11 @@ func reportRunError(stderr io.Writer, err error) int {
 
 // printDryRun prints, for made --dry-run, what running t from file would execute: the
 // file and the task's line, the working directory (the current one when c.Dir is
-// empty), the interpreter, its argv one element per line with the script shown as
-// <script>, and then the script argument itself. Everything is escaped for the
-// terminal (see display.Escape); the script keeps its newlines and tabs.
-func printDryRun(stdout, stderr io.Writer, file string, t task.Task, c runner.Command) int {
+// empty), the interpreter, the names of the variables in the --env-file file, its argv
+// one element per line with the script shown as <script>, and then the script argument
+// itself. Everything is escaped for the terminal (see display.Escape); the script keeps
+// its newlines and tabs.
+func printDryRun(stdout, stderr io.Writer, file string, t task.Task, c runner.Command, env taskEnv) int {
 	if abs, err := filepath.Abs(file); err == nil {
 		file = abs
 	}
@@ -527,6 +539,7 @@ func printDryRun(stdout, stderr io.Writer, file string, t task.Task, c runner.Co
 	fmt.Fprintf(&b, "task:        %s\n", display.Path(t.Name))
 	fmt.Fprintf(&b, "dir:         %s\n", display.Path(dir))
 	fmt.Fprintf(&b, "interpreter: %s\n", display.Path(c.Path))
+	env.printNames(&b)
 	b.WriteString("argv:\n")
 	for i, a := range c.Args {
 		s := display.Path(a)

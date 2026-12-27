@@ -48,6 +48,8 @@ env="${1:-staging}"
   `-f <file>` (`--file`) to read another Markdown file.
 - A task runs in the task file's directory; `--no-chdir` runs it in the current
   directory instead.
+- A task inherits the environment. `--env-file <path>` also loads a `.env` file, relative
+  to the current directory; variables already set win. No file is loaded without it.
 - To add a task, append an H3 heading, a one-line description and one fenced code
   block. Then run `made --check`.
 
@@ -98,7 +100,8 @@ Check `version` is `1`; ignore fields you don't know.
 
 `made --dry-run <task> [args...]` prints labelled text and runs nothing: the task
 file and line (`file:`), `task:`, the working directory (`dir:`), `interpreter:`,
-the full `argv:` one element per line, and the `script:`. It fails with the same
+the full `argv:` one element per line, and the `script:`. With `--env-file`, it also lists
+the names of the file's variables, never their values. It fails with the same
 message and exit code as the real run would (unknown task, missing interpreter), so
 exit `0` means the task would start. There is no JSON form.
 
@@ -131,6 +134,9 @@ A task runs arbitrary code as the user. Treat running a task like running a scri
 - A Madefile found in a parent directory is refused unless it is owned by the user
   or root and neither it nor its directory is group- or world-writable. Never chmod, chown, or pass
   `-f <file>` to get past a refusal without the user's explicit OK.
+
+- Variables in a `.env` file can run code too (`BASH_ENV`, `NODE_OPTIONS`). Pass
+  `--env-file` only a file the user trusts, and don't print its values.
 
 ## Leave these to the user
 
