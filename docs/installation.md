@@ -34,11 +34,13 @@ on macOS and Linux.
   `bash`, such as Git Bash's. Put its `bin` directory before `C:\Windows\System32`
   on `PATH`, because the `bash.exe` there is the WSL launcher.
 - **Cancelling a task kills the interpreter only.** Windows has no process groups, so
-  on Ctrl-C, Ctrl-Break or a closed console window `made` kills the interpreter at
-  once, with no grace period. It does not track the processes the script started.
+  on Ctrl-C, Ctrl-Break, a closed console window or when `--timeout` runs out, `made`
+  kills the interpreter at once, with no grace period. It does not track the processes the script started.
   Those attached to the same console receive the console's Ctrl-C themselves and
   usually exit. Ones that ignore it, or that run detached or without a console,
-  keep running. So do all of the task's processes if `made` itself is killed. Have
+  keep running. So do all of the task's processes if `made` itself is killed. With Git
+  Bash, the `bash.exe` that `made` starts may run the script in a second `bash`, so the
+  script itself may keep running too, for example after a timeout. Have
   scripts wait for and stop their own children, or stop a leftover tree with
   `taskkill /T /F /PID <pid>`.
 - **No ownership check.** A Madefile found in a parent directory is used without the

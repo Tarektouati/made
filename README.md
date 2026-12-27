@@ -72,13 +72,14 @@ made -f tasks.md ci  # read tasks from a different file
 made -f README.md ci # …such as your README
 made deploy staging  # pass "staging" to the task as $1
 made --dry-run deploy # show what deploy would run, without running it
+made --timeout 5m test # stop test and exit 124 if it runs longer than 5 minutes
 made --version       # print the version
 ```
 
 ## CLI reference
 
 ```
-made [-f file] [--env-file path] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
+made [-f file] [--env-file path] [--no-chdir] [--dry-run] [--timeout duration] [-l] [-V] [task [--] [args...]]
 made [-f file] -l [--json]
 made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
@@ -93,6 +94,7 @@ made --skill
 | `--env-file` | | Load variables for the task from a `.env` file, a path relative to the current directory. Variables already set win; no file is ever loaded without this flag. See [Environment files](docs/cli.md#environment-files) |
 | `--no-chdir` | | Run the task in the current directory instead of the task file's directory |
 | `--dry-run` | | Print what the task would run (file, directory, interpreter, arguments, script) without running it; see [Dry run](docs/cli.md#dry-run) |
+| `--timeout` | no limit | Stop the task if it runs longer than this duration (`30s`, `5m`, `1h30m`) and exit with `124`; see [Timeout](docs/cli.md#timeout) |
 | `--check` | | Check the task file for problems instead of running a task; see [Checking a Madefile](docs/checking.md) |
 | `--strict` | | With `--check`, fail on warnings too |
 | `--host` | | With `--check`, also check that each task's interpreter is on PATH; see [Checking against this machine](docs/checking.md#checking-against-this-machine) |
