@@ -160,6 +160,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	var strict bool
 	var host bool
 	var dryRun bool
+	var timeout string
 	var format string
 	var jsonOut bool
 	var printSkill bool
@@ -171,6 +172,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	fs.Var(&envFile, "env-file", "load variables for the task from a .env file; variables already set win")
 	fs.BoolVar(&noChdir, "no-chdir", false, "run the task in the current directory instead of the task file's directory")
 	fs.BoolVar(&dryRun, "dry-run", false, "print what the task would run (file, directory, interpreter, arguments, script) without running it")
+	fs.StringVar(&timeout, "timeout", "", "stop the task if it runs longer than this (such as 30s, 5m or 1h30m) and exit with 124")
 	fs.BoolVar(&check, "check", false, "check the task file for problems instead of running a task")
 	fs.BoolVar(&strict, "strict", false, "with --check, fail on warnings too")
 	fs.BoolVar(&host, "host", false, "with --check, also check that each task's interpreter is on PATH")
@@ -271,6 +273,12 @@ func run(args []string, stdout, stderr io.Writer) int {
 			fmt.Fprintln(stderr, "made: --dry-run requires a task name")
 			return 2
 		}
+	}
+
+	taskTimeout, msg := resolveTimeout(fs, timeout)
+	if msg != "" {
+		fmt.Fprintf(stderr, "made: %s\n", msg)
+		return 2
 	}
 
 	if showVersion {
@@ -476,10 +484,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return printDryRun(stdout, stderr, file, task, cmd, env)
 	}
 
-	ctx, force, stop, received := notifySignal(taskSignals()...)
-	defer stop()
-
+	ctx, force, stop, received := notifySignal(taskTimeout, taskSignals()...)
 	runErr := runner.Run(ctx, force, task, dir, taskArgs, env.vars...)
+	stop() // from here on, a task that finished in time can no longer time out
 	// A task that handled Ctrl-C or Ctrl-\ itself and exited reports its own status, as
 	// when run from a shell. Otherwise made was interrupted like a shell would be: 128+n
 	// for the signal it received, whatever status the torn-down task ended with.
@@ -488,6 +495,9 @@ func run(args []string, stdout, stderr io.Writer) int {
 		runErr = handled.Err
 	} else if sig, ok := received().(syscall.Signal); ok {
 		return 128 + int(sig)
+	} else if after, ok := timedOut(ctx, runErr); ok {
+		fmt.Fprintf(stderr, "made: task %q timed out after %v\n", task.Name, after)
+		return exitTimedOut
 	}
 	if runErr != nil {
 		var exitErr *exec.ExitError
