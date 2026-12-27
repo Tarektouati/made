@@ -21,7 +21,7 @@ function __made_file_args
                     set value $tokens[2]
                 end
                 set -e tokens[1]
-            case -format --format
+            case -env-file --env-file -format --format
                 set -e tokens[1]
             case '-f=*' '-file=*' '--file=*'
                 set value (string replace -r '^[^=]*=' '' -- $tokens[1])
@@ -45,7 +45,7 @@ function __made_positional
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file -format --format
+            case -f -file --file -env-file --env-file -format --format
                 set -e tokens[1]
             case '-*'
             case '*'
@@ -67,7 +67,7 @@ function __made_check_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file -format --format
+            case -f -file --file -env-file --env-file -format --format
                 set -e tokens[1]
             case -check --check -strict --strict -host --host '-check=*' '--check=*' '-strict=*' '--strict=*' '-host=*' '--host=*'
                 return 0
@@ -87,7 +87,7 @@ function __made_format_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file
+            case -f -file --file -env-file --env-file
                 set -e tokens[1]
             case -format --format -json --json '-format=*' '--format=*' '-json=*' '--json=*'
                 return 0
@@ -113,7 +113,7 @@ function __made_dry_run_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file -format --format
+            case -f -file --file -env-file --env-file -format --format
                 set -e tokens[1]
             case -dry-run --dry-run '-dry-run=*' '--dry-run=*'
                 return 0
@@ -183,6 +183,7 @@ end
 
 complete -c made -f
 complete -c made -n __made_no_positional -s f -l file -r -F -d 'Markdown file to read tasks from'
+complete -c made -n __made_task_start -l env-file -r -F -d 'Load variables for the task from a .env file'
 complete -c made -n __made_no_positional -l no-chdir -d 'Run the task in the current directory'
 complete -c made -n __made_task_start -l dry-run -d 'Print what the task would run without running it'
 complete -c made -n __made_no_positional -l check -d 'Check the task file for problems'

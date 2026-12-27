@@ -14,7 +14,7 @@ import (
 
 // printUsage writes the made --help text to w; fs is made's own flag set.
 func printUsage(w io.Writer, fs *flag.FlagSet) {
-	fmt.Fprintf(w, "Usage: made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]\n")
+	fmt.Fprintf(w, "Usage: made [-f file] [--env-file path] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]\n")
 	fmt.Fprintf(w, "       made [-f file] -l [--json]\n")
 	fmt.Fprintf(w, "       made [-f file] --check [--strict] [--host] [--format <%s>]\n", formatNames("|"))
 	fmt.Fprintf(w, "       made init [--force]\n")
@@ -40,6 +40,7 @@ type usageOption struct{ short, long, arg string }
 // (list-names) stay hidden.
 var mainOptions = []usageOption{
 	{short: "f", long: "file", arg: "file"},
+	{long: "env-file", arg: "path"},
 	{long: "no-chdir"},
 	{long: "dry-run"},
 	{long: "check"},

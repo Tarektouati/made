@@ -1,12 +1,12 @@
 # CLI reference
 
 The full command-line reference: flags, subcommands, exit codes, machine-readable
-output, how arguments reach a task, the new-version notice, and environment variables. [← Back to README](../README.md)
+output, how arguments reach a task, environment files, the new-version notice, and environment variables. [← Back to README](../README.md)
 
 ## Synopsis
 
 ```
-made [-f file] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
+made [-f file] [--env-file path] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
 made [-f file] -l [--json]
 made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
@@ -18,6 +18,7 @@ made --skill
 | Flag | Default | Description |
 |---|---|---|
 | `-f`, `--file` | nearest `Madefile.md` | Markdown file to read tasks from: any readable file but a directory, including a pipe (`-f <(…)`, `-f /dev/stdin`), whose tasks run in the current directory. Without `-f`, `made` uses the `Madefile.md` in the current directory or the closest parent directory, up to the repository root (or `$HOME` or the filesystem root outside a repository; a parent directory's Madefile must be yours and not writable by others; see [How it works](how-it-works.md)) |
+| `--env-file` | | Load variables for the task from a `.env` file, a path relative to the current directory. Variables already set win; no file is ever loaded without this flag. See [Environment files](#environment-files) |
 | `--no-chdir` | | Run the task in the current directory instead of the task file's directory |
 | `--dry-run` | | Print what the task would run (file, directory, interpreter, arguments, script) without running it; see [Dry run](#dry-run) |
 | `--check` | | Check the task file for problems instead of running a task; see [Checking a Madefile](checking.md) |
@@ -144,7 +145,7 @@ separately, and ambiguous-width characters, may still be off.
 `made --dry-run task [args...]` shows what `made task [args...]` would run, without
 running it: the task file and the task's line, the working directory, the
 interpreter's absolute path, the full argument vector one element per line, and the
-script. It reads the task file exactly like a run, so `-f`, `--no-chdir`, the task's
+script. It reads the task file exactly like a run, so `-f`, `--env-file`, `--no-chdir`, the task's
 arguments and the [parent Madefile check](how-it-works.md) all apply, and the
 command it prints is built by the same code that starts the real one.
 
@@ -180,6 +181,19 @@ example after `\r` in a comment, appears on its own line rather than looking lik
 part of the comment. An empty argument is shown as `""`, and one
 that starts or ends with a space is put in double quotes. A task file read from a
 pipe, or `--no-chdir`, shows the current directory.
+
+With [`--env-file`](#environment-files), the file's path and the names of its variables
+come before `argv:`, never their values. A variable that is already set, so not loaded
+from the file, is marked:
+
+```
+env-file:    /home/me/project/.env
+env:
+  API_KEY
+  HOME (already set, not loaded)
+```
+
+A file without variables shows `env:         (none)`.
 
 `--dry-run` exits with `0` when the task would start. A task that could not fails
 the dry run exactly like a real run, with the same message and no command printed:
@@ -343,6 +357,63 @@ echo "deploying to $env"
 made deploy            # deploying to staging
 made deploy production # deploying to production
 ```
+
+## Environment files
+
+A task inherits `made`'s environment. `--env-file <path>` adds the variables of a `.env`
+file to it, for that run only:
+
+```sh
+made --env-file .env deploy
+```
+
+`made` never loads such a file by itself, and a Madefile cannot ask for one: the
+variables can change what a task does or even run code (`BASH_ENV`, `NODE_OPTIONS`), so
+only pass a file you trust. `made` does not check who owns it.
+
+**Path.** It is relative to the current directory, like `-f`, not to the task file's
+directory: from a subdirectory, pass `../.env`. Any readable file but a directory works,
+including a pipe, so secrets need not be on disk (`--env-file <(…)`). The limit is
+10 MiB. The flag can be given only once.
+
+**Precedence.** A variable already set in the environment wins over the file, even when
+it is set to an empty value: `API_KEY= made --env-file .env deploy` runs `deploy` with an
+empty `API_KEY`. Within the file, the last value of a name wins.
+
+**What it affects.** Only the task sees the variables. `made` itself does not: it looks
+up the task's interpreter on its own `PATH`, whatever the file says, and the variables
+[it reads](#environment-variables) must be set in its environment.
+
+**Format.** One `NAME=value` per line:
+
+```sh
+# a comment
+API_URL=https://example.com/#top   # a comment too: a space comes before the #
+export REGION=eu-west-1            # "export" is allowed and ignored
+GREETING='literal: $HOME, \n and # stay as they are'
+MESSAGE="line one\nline two"
+KEY="-----BEGIN KEY-----
+abc
+-----END KEY-----"
+EMPTY=
+```
+
+- A name has letters, digits and `_`, and does not start with a digit. Whitespace around
+  the name and the value is dropped.
+- An unquoted value is taken literally, up to a `#` that follows whitespace.
+- A value in single quotes is taken literally. In double quotes, `\n`, `\r`, `\t`, `\"`,
+  `\\` and `\$` are escapes, and any other backslash is kept. Both kinds may span lines,
+  and only a comment may follow the closing quote, after a space.
+- Nothing is expanded: `$HOME` and `$(cmd)` are plain text.
+- LF and CRLF line endings and a UTF-8 byte order mark are accepted.
+
+A file that cannot be read, or any other line, stops `made` with exit `1` before the task
+starts. The error gives the file and the line number, never the text of the line:
+`made: cannot parse .env: line 3: missing "="`.
+
+`--env-file ""` and a second `--env-file` exit with `2`. Like `--no-chdir`, the flag is
+ignored, and the file not read, when no task runs (`-l`, `-V`, `--check`); `init`,
+`completion`, `self-update` and `--skill` refuse it.
 
 ## New-version notice
 
