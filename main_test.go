@@ -476,37 +476,6 @@ func TestNormalizeVersion(t *testing.T) {
 	}
 }
 
-// mkTree creates root/<path> for each path: a trailing "/" makes a directory,
-// anything else an empty file (parent directories are created as needed).
-func mkTree(t *testing.T, root string, paths ...string) {
-	t.Helper()
-	for _, p := range paths {
-		full := filepath.Join(root, filepath.FromSlash(p))
-		if strings.HasSuffix(p, "/") {
-			if err := os.MkdirAll(full, 0o755); err != nil {
-				t.Fatal(err)
-			}
-			continue
-		}
-		if err := os.MkdirAll(filepath.Dir(full), 0o755); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(full, nil, 0o644); err != nil {
-			t.Fatal(err)
-		}
-	}
-}
-
-// requireCaseSensitiveFS skips the test when dir's filesystem folds case, where
-// Madefile.md and madefile.md cannot coexist.
-func requireCaseSensitiveFS(t *testing.T, dir string) {
-	t.Helper()
-	mkTree(t, dir, "case-probe")
-	if _, err := os.Stat(filepath.Join(dir, "CASE-PROBE")); err == nil {
-		t.Skip("case-insensitive filesystem; skipping")
-	}
-}
-
 func TestFindMadefile(t *testing.T) {
 	// Every tree has .git at its root so the walk never leaves the temp dir.
 	tests := []struct {
@@ -534,7 +503,7 @@ func TestFindMadefile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			mkTree(t, root, tt.paths...)
+			testenv.MkTree(t, root, tt.paths...)
 			dir, name, others, skipped, ok := findMadefile(filepath.Join(root, filepath.FromSlash(tt.start)), "")
 			wantDir := ""
 			if tt.wantOK {
@@ -570,32 +539,32 @@ func TestFindMadefileSkipsUnusable(t *testing.T) {
 		wantReason string
 	}{
 		{"symlink loop", true, func(t *testing.T, a string) {
-			mkSymlink(t, "Madefile.md", filepath.Join(a, "Madefile.md"))
+			testenv.MkSymlink(t, "Madefile.md", filepath.Join(a, "Madefile.md"))
 		}, "Madefile.md", "too many levels"},
 		{"broken symlink", true, func(t *testing.T, a string) {
-			mkSymlink(t, "missing.md", filepath.Join(a, "Madefile.md"))
+			testenv.MkSymlink(t, "missing.md", filepath.Join(a, "Madefile.md"))
 		}, "Madefile.md", "broken symlink to missing.md"},
 		{"unsearchable directory", true, func(t *testing.T, a string) {
-			mkTree(t, a, "Madefile.md")
+			testenv.MkTree(t, a, "Madefile.md")
 			chmodDir(t, a, 0o644)
 		}, "Madefile.md", "permission denied"},
 		{"unlistable directory", true, func(t *testing.T, a string) {
-			mkTree(t, a, "Madefile.md")
+			testenv.MkTree(t, a, "Madefile.md")
 			chmodDir(t, a, 0o311)
 		}, ".", "permission denied"},
 		{"fifo", true, func(t *testing.T, a string) {
-			mkFIFO(t, filepath.Join(a, "Madefile.md"))
+			testenv.MkFIFO(t, filepath.Join(a, "Madefile.md"))
 		}, "Madefile.md", "not a regular file"},
 		{"no fallback", false, func(t *testing.T, a string) {
-			mkSymlink(t, "missing.md", filepath.Join(a, "Madefile.md"))
+			testenv.MkSymlink(t, "missing.md", filepath.Join(a, "Madefile.md"))
 		}, "Madefile.md", "broken symlink to missing.md"},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			mkTree(t, root, ".git/", "a/")
+			testenv.MkTree(t, root, ".git/", "a/")
 			if tt.rootFile {
-				mkTree(t, root, "Madefile.md")
+				testenv.MkTree(t, root, "Madefile.md")
 			}
 			a := filepath.Join(root, "a")
 			tt.bad(t, a)
@@ -627,19 +596,11 @@ func chmodDir(t *testing.T, dir string, mode os.FileMode) {
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o755) })
 }
 
-// mkSymlink creates a symlink at link pointing to target.
-func mkSymlink(t *testing.T, target, link string) {
-	t.Helper()
-	if err := os.Symlink(target, link); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // TestFindMadefileWalksToRoot checks that without a .git the walk goes past the
 // start's parents. It cannot assert "not found" without controlling "/".
 func TestFindMadefileWalksToRoot(t *testing.T) {
 	root := t.TempDir()
-	mkTree(t, root, "Madefile.md", "a/b/c/")
+	testenv.MkTree(t, root, "Madefile.md", "a/b/c/")
 	dir, name, _, _, ok := findMadefile(filepath.Join(root, "a", "b", "c"), "")
 	if !ok || dir != root || name != "Madefile.md" {
 		t.Errorf("findMadefile = (%q, %q, %v), want (%q, %q, true)", dir, name, ok, root, "Madefile.md")
@@ -659,8 +620,8 @@ func TestFindMadefilePriority(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			requireCaseSensitiveFS(t, root)
-			mkTree(t, root, append([]string{".git/"}, tt.paths...)...)
+			testenv.RequireCaseSensitiveFS(t, root)
+			testenv.MkTree(t, root, append([]string{".git/"}, tt.paths...)...)
 			_, name, others, _, ok := findMadefile(root, "")
 			if !ok || name != tt.wantName || strings.Join(others, ",") != strings.Join(tt.wantOthers, ",") {
 				t.Errorf("findMadefile = (%q, %q, %v), want (%q, %q, true)", name, others, ok, tt.wantName, tt.wantOthers)
@@ -689,7 +650,7 @@ func TestIsRegularFile(t *testing.T) {
 
 	if runtime.GOOS != "windows" {
 		fifo := filepath.Join(dir, "pipe.md")
-		mkFIFO(t, fifo)
+		testenv.MkFIFO(t, fifo)
 		if isRegularFile(fifo) {
 			t.Error("isRegularFile(FIFO) = true, want false")
 		}
@@ -702,8 +663,8 @@ func TestRunSkipsFIFOForDiscovery(t *testing.T) {
 	}
 	t.Run("fifo only", func(t *testing.T) {
 		dir := t.TempDir()
-		mkTree(t, dir, ".git/")
-		mkFIFO(t, filepath.Join(dir, "Madefile.md"))
+		testenv.MkTree(t, dir, ".git/")
+		testenv.MkFIFO(t, filepath.Join(dir, "Madefile.md"))
 		t.Chdir(dir)
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"-l"}, &stdout, &stderr)
@@ -718,8 +679,8 @@ func TestRunSkipsFIFOForDiscovery(t *testing.T) {
 		if err := os.WriteFile(filepath.Join(dir, "Madefile.md"), []byte(content), 0o644); err != nil {
 			t.Fatal(err)
 		}
-		mkTree(t, dir, ".git/", "sub/nested/")
-		mkFIFO(t, filepath.Join(dir, "sub", "Madefile.md"))
+		testenv.MkTree(t, dir, ".git/", "sub/nested/")
+		testenv.MkFIFO(t, filepath.Join(dir, "sub", "Madefile.md"))
 		t.Chdir(filepath.Join(dir, "sub", "nested"))
 		var stdout, stderr bytes.Buffer
 		code := run([]string{"-l"}, &stdout, &stderr)
@@ -747,14 +708,14 @@ func TestRunWarnsOnUnusableMadefile(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			mkTree(t, dir, ".git/", "sub/")
+			testenv.MkTree(t, dir, ".git/", "sub/")
 			if tt.parent {
 				content := "# Tasks\n\n### hello\n```bash\necho hi\n```\n"
 				if err := os.WriteFile(filepath.Join(dir, "Madefile.md"), []byte(content), 0o644); err != nil {
 					t.Fatal(err)
 				}
 			}
-			mkSymlink(t, "missing.md", filepath.Join(dir, "sub", "Madefile.md"))
+			testenv.MkSymlink(t, "missing.md", filepath.Join(dir, "sub", "Madefile.md"))
 			t.Chdir(filepath.Join(dir, "sub"))
 			var stdout, stderr bytes.Buffer
 			code := run([]string{"hello"}, &stdout, &stderr)
@@ -784,13 +745,13 @@ func TestRunFailsOnUnreadableMadefile(t *testing.T) {
 		}},
 		{"symlink to mode 000 file", func(t *testing.T, sub string) {
 			mkUnreadable(t, filepath.Join(sub, "real.md"))
-			mkSymlink(t, "real.md", filepath.Join(sub, "Madefile.md"))
+			testenv.MkSymlink(t, "real.md", filepath.Join(sub, "Madefile.md"))
 		}},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			dir := t.TempDir()
-			mkTree(t, dir, ".git/", "sub/")
+			testenv.MkTree(t, dir, ".git/", "sub/")
 			content := "# Tasks\n\n### hello\n```bash\necho outer\n```\n"
 			if err := os.WriteFile(filepath.Join(dir, "Madefile.md"), []byte(content), 0o644); err != nil {
 				t.Fatal(err)
@@ -840,7 +801,7 @@ func TestRunReadsExplicitFIFO(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			fifo := filepath.Join(t.TempDir(), "tasks.md")
-			mkFIFO(t, fifo)
+			testenv.MkFIFO(t, fifo)
 			feedFIFO(t, fifo, []byte(tt.content))
 			tt.runCase.name = tt.name
 			tt.args = []string{"-f", fifo, "-l"}
@@ -856,7 +817,7 @@ func TestRunReadsExplicitFIFO(t *testing.T) {
 // with the typed -f value, fails at once on a FIFO with no writer instead of blocking.
 func TestListNamesRefusesExplicitFIFO(t *testing.T) {
 	fifo := filepath.Join(t.TempDir(), "tasks.md")
-	mkFIFO(t, fifo)
+	testenv.MkFIFO(t, fifo)
 	type result struct {
 		code   int
 		stderr string
@@ -901,7 +862,7 @@ func TestRunExplicitDevNull(t *testing.T) {
 
 func TestReadMadefileDiscoveryRejectsFIFO(t *testing.T) {
 	fifo := filepath.Join(t.TempDir(), "Madefile.md")
-	mkFIFO(t, fifo)
+	testenv.MkFIFO(t, fifo)
 	done := make(chan error, 1)
 	go func() {
 		_, _, err := readMadefile(fifo, false, nil)
@@ -1049,7 +1010,7 @@ func TestResolveFileExplicitIsUnchanged(t *testing.T) {
 
 func TestResolveFileInCwdKeepsShortName(t *testing.T) {
 	dir := t.TempDir()
-	mkTree(t, dir, ".git/", "Madefile.md")
+	testenv.MkTree(t, dir, ".git/", "Madefile.md")
 	t.Chdir(dir)
 	got, err := resolveFile("")
 	if err != nil {
@@ -1062,7 +1023,7 @@ func TestResolveFileInCwdKeepsShortName(t *testing.T) {
 
 func TestResolveFileFromParent(t *testing.T) {
 	dir := t.TempDir()
-	mkTree(t, dir, ".git/", "Madefile.md", "a/")
+	testenv.MkTree(t, dir, ".git/", "Madefile.md", "a/")
 	t.Chdir(filepath.Join(dir, "a"))
 	got, err := resolveFile("")
 	if err != nil {
@@ -1095,9 +1056,9 @@ func TestResolveFileThroughSymlinkedCwd(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			root := t.TempDir()
-			mkTree(t, root, ".git/", "sd/real/Madefile.md", "sd/real/deep/")
+			testenv.MkTree(t, root, ".git/", "sd/real/Madefile.md", "sd/real/deep/")
 			link := filepath.Join(root, "sd", "link")
-			mkSymlink(t, filepath.FromSlash(tt.target), link)
+			testenv.MkSymlink(t, filepath.FromSlash(tt.target), link)
 			t.Chdir(link) // sets $PWD to the logical path, like a shell's cd
 			got, err := resolveFile("")
 			if err != nil {
@@ -1120,8 +1081,8 @@ func TestResolveFileThroughSymlinkedCwd(t *testing.T) {
 
 func TestResolveFileDuplicateOthers(t *testing.T) {
 	dir := t.TempDir()
-	requireCaseSensitiveFS(t, dir)
-	mkTree(t, dir, ".git/", "Madefile.md", "madefile.md")
+	testenv.RequireCaseSensitiveFS(t, dir)
+	testenv.MkTree(t, dir, ".git/", "Madefile.md", "madefile.md")
 	t.Chdir(dir)
 	got, err := resolveFile("")
 	if err != nil {
@@ -1134,7 +1095,7 @@ func TestResolveFileDuplicateOthers(t *testing.T) {
 
 func TestResolveFileNotFound(t *testing.T) {
 	dir := t.TempDir()
-	mkTree(t, dir, ".git/", "README.md")
+	testenv.MkTree(t, dir, ".git/", "README.md")
 	t.Chdir(dir)
 	_, err := resolveFile("")
 	if err == nil {
@@ -1159,9 +1120,9 @@ func TestResolveFileNotFoundThroughSymlinkedCwd(t *testing.T) {
 		t.Skip("symlinks need Unix")
 	}
 	root := t.TempDir()
-	mkTree(t, root, "sd/Madefile.md", "other/.git/", "other/real/deep/")
+	testenv.MkTree(t, root, "sd/Madefile.md", "other/.git/", "other/real/deep/")
 	link := filepath.Join(root, "sd", "link")
-	mkSymlink(t, filepath.Join("..", "other", "real", "deep"), link)
+	testenv.MkSymlink(t, filepath.Join("..", "other", "real", "deep"), link)
 	t.Chdir(link)
 	_, err := resolveFile("")
 	if err == nil {
@@ -1236,7 +1197,7 @@ func TestInitRefusesExisting(t *testing.T) {
 			dir := t.TempDir()
 			if name != madefileNames[0] {
 				// Probe a sibling dir: the probe file would break the entry count below.
-				requireCaseSensitiveFS(t, t.TempDir())
+				testenv.RequireCaseSensitiveFS(t, t.TempDir())
 			}
 			path := filepath.Join(dir, name)
 			if err := os.WriteFile(path, []byte("keep me"), 0o644); err != nil {
@@ -1264,7 +1225,7 @@ func TestInitRefusesExisting(t *testing.T) {
 // refusing because of one higher up.
 func TestInitIgnoresParentMadefile(t *testing.T) {
 	dir := t.TempDir()
-	mkTree(t, dir, ".git/", "Madefile.md", "sub/")
+	testenv.MkTree(t, dir, ".git/", "Madefile.md", "sub/")
 	t.Chdir(filepath.Join(dir, "sub"))
 	var stdout, stderr bytes.Buffer
 	if code := run([]string{"init"}, &stdout, &stderr); code != 0 {
@@ -1321,7 +1282,7 @@ func TestInitForceOverwrites(t *testing.T) {
 			dir := t.TempDir()
 			if name != madefileNames[0] {
 				// Probe a sibling dir: the probe file would break the entry count below.
-				requireCaseSensitiveFS(t, t.TempDir())
+				testenv.RequireCaseSensitiveFS(t, t.TempDir())
 			}
 			path := filepath.Join(dir, name)
 			if err := os.WriteFile(path, []byte("old"), 0o644); err != nil {
@@ -1364,7 +1325,7 @@ func TestInitForceWithoutExisting(t *testing.T) {
 // the others are named and left alone.
 func TestInitForceMultiple(t *testing.T) {
 	dir := t.TempDir()
-	requireCaseSensitiveFS(t, t.TempDir())
+	testenv.RequireCaseSensitiveFS(t, t.TempDir())
 	for _, n := range []string{"madefile.md", "Madefile.md"} {
 		if err := os.WriteFile(filepath.Join(dir, n), []byte("old "+n), 0o644); err != nil {
 			t.Fatal(err)
@@ -1391,8 +1352,8 @@ func TestInitForceMultiple(t *testing.T) {
 // Madefile, like findMadefile: --force overwrites the regular file made reads.
 func TestInitForceSkipsDirectory(t *testing.T) {
 	dir := t.TempDir()
-	requireCaseSensitiveFS(t, t.TempDir())
-	mkTree(t, dir, "Madefile.md/")
+	testenv.RequireCaseSensitiveFS(t, t.TempDir())
+	testenv.MkTree(t, dir, "Madefile.md/")
 	if err := os.WriteFile(filepath.Join(dir, "madefile.md"), []byte("old"), 0o644); err != nil {
 		t.Fatal(err)
 	}
@@ -1494,7 +1455,7 @@ func TestInitRefusesSymlinkWithoutFollowing(t *testing.T) {
 // overwritten nor reported as an existing Madefile.
 func TestInitDirectoryOnly(t *testing.T) {
 	dir := t.TempDir()
-	mkTree(t, dir, "Madefile.md/")
+	testenv.MkTree(t, dir, "Madefile.md/")
 	t.Chdir(dir)
 	checkInitNonRegular(t, "made: cannot create Madefile.md: it exists and is not a regular file (a directory); remove it first\n")
 	if info, err := os.Stat("Madefile.md"); err != nil || !info.IsDir() {
@@ -1524,7 +1485,7 @@ func checkInitNonRegular(t *testing.T, want string) {
 // instead of blocking on opening it for writing.
 func TestInitForceFIFO(t *testing.T) {
 	dir := t.TempDir()
-	mkFIFO(t, filepath.Join(dir, "Madefile.md"))
+	testenv.MkFIFO(t, filepath.Join(dir, "Madefile.md"))
 	t.Chdir(dir)
 	var stdout, stderr bytes.Buffer
 	done := make(chan int, 1)
@@ -1615,7 +1576,7 @@ func TestListNamesSkipsEmptyName(t *testing.T) {
 // TestListNamesSkipsDuplicateNote keeps stdout and stderr clean for completion
 // scripts when several Madefile names exist.
 func TestListNamesSkipsDuplicateNote(t *testing.T) {
-	requireCaseSensitiveFS(t, t.TempDir())
+	testenv.RequireCaseSensitiveFS(t, t.TempDir())
 	dir := t.TempDir()
 	for _, name := range []string{"Madefile.md", "madefile.md"} {
 		if err := os.WriteFile(filepath.Join(dir, name), []byte(runTasksMD), 0o644); err != nil {

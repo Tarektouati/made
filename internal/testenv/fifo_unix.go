@@ -1,6 +1,6 @@
 //go:build unix
 
-package e2e
+package testenv
 
 import (
 	"os"
@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// mkFIFO creates a named pipe at path, creating parent directories as needed.
-func mkFIFO(t *testing.T, path string) {
+// MkFIFO creates a named pipe at path, creating parent directories as needed.
+func MkFIFO(t testing.TB, path string) {
 	t.Helper()
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)

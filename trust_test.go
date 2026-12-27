@@ -7,6 +7,8 @@ import (
 	"path/filepath"
 	"slices"
 	"testing"
+
+	"github.com/Tarektouati/made/internal/testenv"
 )
 
 func TestCheckTrust(t *testing.T) {
@@ -147,7 +149,7 @@ func TestUntrustedErrorMessage(t *testing.T) {
 // only if it is still the file checkParentMadefile checked.
 func TestReadMadefileRefusesAnotherFile(t *testing.T) {
 	dir := t.TempDir()
-	mkTree(t, dir, "Madefile.md", "other.md")
+	testenv.MkTree(t, dir, "Madefile.md", "other.md")
 	path := filepath.Join(dir, "Madefile.md")
 	self, err := os.Stat(path)
 	if err != nil {

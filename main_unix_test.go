@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/Tarektouati/made/internal/testenv"
 )
 
 // signalTasksMD has tasks that kill their own shell with a signal, plus plain exits
@@ -47,7 +49,7 @@ func TestRunEscapesControlCharsInPaths(t *testing.T) {
 	requireCmd(t, "sh")
 	root := t.TempDir()
 	evil := filepath.Join(root, "x\x1b]0;PWNED\x07dir")
-	mkTree(t, evil, ".git/", "sub/", "bin/")
+	testenv.MkTree(t, evil, ".git/", "sub/", "bin/")
 	md := "### t\n```sh\ntrue\n```\n### t\n```sh\ntrue\n```\n### py\n```python3\npass\n```\n"
 	if err := os.WriteFile(filepath.Join(evil, "Madefile.md"), []byte(md), 0o644); err != nil {
 		t.Fatal(err)
@@ -63,8 +65,8 @@ func TestRunEscapesControlCharsInPaths(t *testing.T) {
 		t.Fatal(err)
 	}
 	lost := filepath.Join(root, "n\x1b[2Jo")
-	mkTree(t, lost, ".git/")
-	mkSymlink(t, "gone\x1b]0;t\x07.md", filepath.Join(lost, "Madefile.md"))
+	testenv.MkTree(t, lost, ".git/")
+	testenv.MkSymlink(t, "gone\x1b]0;t\x07.md", filepath.Join(lost, "Madefile.md"))
 
 	sub := filepath.Join(evil, "sub")
 	const evilEsc = `x\x1b]0;PWNED\adir`
@@ -119,8 +121,8 @@ func TestInitSymlinkNotRegular(t *testing.T) {
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			dir := t.TempDir()
-			mkTree(t, dir, "sub/")
-			mkSymlink(t, tc.target, filepath.Join(dir, "Madefile.md"))
+			testenv.MkTree(t, dir, "sub/")
+			testenv.MkSymlink(t, tc.target, filepath.Join(dir, "Madefile.md"))
 			t.Chdir(dir)
 			checkInitNonRegular(t, "made: cannot create Madefile.md: it exists and is not a regular file ("+tc.kind+"); remove it first\n")
 			if got, err := os.Readlink("Madefile.md"); err != nil || got != tc.target {
