@@ -20,6 +20,11 @@ What `made` decides for you is which file to read:
   another user who can write to a directory above yours from having their tasks run
   by you or by root.
 - Outside a repository, the search for a Madefile stops after your home directory.
+- A `.env` file is only loaded when you pass it with `--env-file`, never because it is
+  there or because a Madefile asks for it. Its variables can run code in a task
+  (`BASH_ENV`, `NODE_OPTIONS`, `LD_PRELOAD`), so pass only a file you trust: like `-f`, it
+  is not checked for its owner or mode. The file cannot replace a variable you have set,
+  or choose the interpreter `made` starts. `made` never prints a value from it.
 
 The full rule is in [How it works](docs/how-it-works.md) (under "Finding the task file"). Windows has
 no ownership check (Windows is best-effort; see

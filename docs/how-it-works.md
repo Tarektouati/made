@@ -26,7 +26,9 @@ blockquotes deeper than 256 levels, and a file that takes longer than 1.5 s to p
 
 **Execution.** The script is passed inline to its interpreter (`bash -e -o pipefail
 -c <script>`, `node -e <script>`, …). The interpreter inherits `made`'s stdin,
-stdout, stderr, and environment — nothing is written to a temporary file. The
+stdout, stderr, and environment — nothing is written to a temporary file.
+[`--env-file`](cli.md#environment-files) adds the variables of a file to that environment,
+except those already set; the interpreter is still looked up on `made`'s own `PATH`. The
 strict-mode options are passed to the shell rather than prepended to the script,
 so line numbers in error messages match the code block. A script whose first
 character is `-` or `+` gets a single leading space prepended (except for `python`, where
@@ -41,8 +43,8 @@ Because the script is a single command-line argument, the OS caps its size: 32 p
 per argument on Linux (128 KiB with the usual 4 KiB pages), about 1 MiB of arguments
 plus environment in total on macOS, and about 32K characters for the whole command
 line on Windows. The arguments passed to the task count against the same limits, and
-so does the environment on Linux and macOS. A task over them fails before running and
-`made` exits with `126`. The error blames the script when it alone reaches the cap
+so does the environment on Linux and macOS, with any `--env-file` variables. A task
+over them fails before running and `made` exits with `126`. The error blames the script when it alone reaches the cap
 on one argument (on Windows, the command line), or on macOS when it is larger than
 the arguments and environment together; keep the bulk in a separate file and have
 the task run it (e.g. `bash scripts/build.sh "$@"`). Otherwise it says arguments plus
