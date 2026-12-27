@@ -1581,7 +1581,7 @@ func TestListDoesNotHangOnFIFOMadefile(t *testing.T) {
 	if err := os.Mkdir(filepath.Join(dir, ".git"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	mkFIFO(t, filepath.Join(dir, "Madefile.md"))
+	testenv.MkFIFO(t, filepath.Join(dir, "Madefile.md"))
 	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
 	defer cancel()
 	cmd := exec.CommandContext(ctx, madeBin, "-l")

@@ -11,6 +11,8 @@ import (
 	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/Tarektouati/made/internal/testenv"
 )
 
 // parentTree makes a repository root with a Madefile.md and a subdirectory a, changes
@@ -21,7 +23,7 @@ func parentTree(t *testing.T) string {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mkTree(t, root, ".git/", "Madefile.md", "a/")
+	testenv.MkTree(t, root, ".git/", "Madefile.md", "a/")
 	t.Chdir(filepath.Join(root, "a"))
 	return root
 }
@@ -146,7 +148,7 @@ func TestResolveFileChecksBothEndsOfASymlink(t *testing.T) {
 			}
 			root := filepath.Join(base, "proj")
 			shared := filepath.Join(base, "shared")
-			mkTree(t, base, "proj/.git/", "proj/a/", "shared/tasks.md")
+			testenv.MkTree(t, base, "proj/.git/", "proj/a/", "shared/tasks.md")
 			mf := filepath.Join(root, "Madefile.md")
 			if err = os.Symlink(filepath.Join("..", "shared", "tasks.md"), mf); err != nil {
 				t.Fatal(err)
@@ -199,7 +201,7 @@ func TestResolveFileChecksEveryHopOfASymlinkChain(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			mkTree(t, base, "proj/.git/", "proj/a/", "mid/", "shared/tasks.md")
+			testenv.MkTree(t, base, "proj/.git/", "proj/a/", "mid/", "shared/tasks.md")
 			mf := filepath.Join(base, "proj", "Madefile.md")
 			symlink(t, filepath.Join("..", "mid", "link2"), mf)
 			symlink(t, filepath.Join("..", "shared", "tasks.md"), filepath.Join(base, "mid", "link2"))
@@ -226,7 +228,7 @@ func TestResolveFileChecksEveryHopOfASymlinkChain(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		mkTree(t, base, "proj/.git/", "proj/a/", "proj/tasks.md", "elsewhere/deep/", "elsewhere/tasks.md")
+		testenv.MkTree(t, base, "proj/.git/", "proj/a/", "proj/tasks.md", "elsewhere/deep/", "elsewhere/tasks.md")
 		symlink(t, filepath.Join("..", "elsewhere", "deep"), filepath.Join(base, "proj", "sub"))
 		mf := filepath.Join(base, "proj", "Madefile.md")
 		symlink(t, "sub/../tasks.md", mf) // not filepath.Join, which would clean away the ".."
@@ -246,7 +248,7 @@ func TestReadMadefileRefusesSwappedParentMadefile(t *testing.T) {
 		t.Fatal(err)
 	}
 	proj := filepath.Join(base, "proj")
-	mkTree(t, proj, ".git/", "Madefile.md", "a/")
+	testenv.MkTree(t, proj, ".git/", "Madefile.md", "a/")
 	t.Chdir(filepath.Join(proj, "a"))
 	res, err := resolveFile("")
 	if err != nil {
@@ -259,7 +261,7 @@ func TestReadMadefileRefusesSwappedParentMadefile(t *testing.T) {
 	if err = os.Rename(proj, proj+".old"); err != nil {
 		t.Fatal(err)
 	}
-	mkTree(t, proj, ".git/", "Madefile.md", "a/")
+	testenv.MkTree(t, proj, ".git/", "Madefile.md", "a/")
 	if _, _, err = readMadefile(res.path, false, res.trusted); !errors.Is(err, errChangedAfterCheck) {
 		t.Errorf("readMadefile after the swap: err = %v, want %v", err, errChangedAfterCheck)
 	}
@@ -279,7 +281,7 @@ func TestCheckParentMadefileSymlinkLimits(t *testing.T) {
 		t.Errorf("checkParentMadefile(loop) = %v, want too many levels of symbolic links", err)
 	}
 
-	mkTree(t, dir, "tasks.md")
+	testenv.MkTree(t, dir, "tasks.md")
 	prev := "tasks.md"
 	for i := range maxSymlinkHops + 1 {
 		name := "hop" + strconv.Itoa(i)
@@ -302,7 +304,7 @@ func TestFindMadefileStopsAfterHome(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	mkTree(t, base, "Madefile.md", "home/a/")
+	testenv.MkTree(t, base, "Madefile.md", "home/a/")
 	home := filepath.Join(base, "home")
 	cwd := filepath.Join(home, "a")
 
@@ -313,7 +315,7 @@ func TestFindMadefileStopsAfterHome(t *testing.T) {
 	}
 
 	// HOME itself is still searched.
-	mkTree(t, base, "home/Madefile.md")
+	testenv.MkTree(t, base, "home/Madefile.md")
 	if res, err := resolveFile(""); err != nil || res.path != filepath.Join(home, "Madefile.md") {
 		t.Errorf("resolveFile = %+v, %v; want the Madefile in HOME", res, err)
 	}
