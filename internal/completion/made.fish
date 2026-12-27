@@ -21,7 +21,7 @@ function __made_file_args
                     set value $tokens[2]
                 end
                 set -e tokens[1]
-            case -env-file --env-file -format --format
+            case -env-file --env-file -format --format -timeout --timeout
                 set -e tokens[1]
             case '-f=*' '-file=*' '--file=*'
                 set value (string replace -r '^[^=]*=' '' -- $tokens[1])
@@ -45,7 +45,7 @@ function __made_positional
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file -env-file --env-file -format --format
+            case -f -file --file -env-file --env-file -format --format -timeout --timeout
                 set -e tokens[1]
             case '-*'
             case '*'
@@ -67,7 +67,7 @@ function __made_check_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file -env-file --env-file -format --format
+            case -f -file --file -env-file --env-file -format --format -timeout --timeout
                 set -e tokens[1]
             case -check --check -strict --strict -host --host '-check=*' '--check=*' '-strict=*' '--strict=*' '-host=*' '--host=*'
                 return 0
@@ -87,7 +87,7 @@ function __made_format_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file -env-file --env-file
+            case -f -file --file -env-file --env-file -timeout --timeout
                 set -e tokens[1]
             case -format --format -json --json '-format=*' '--format=*' '-json=*' '--json=*'
                 return 0
@@ -100,8 +100,8 @@ function __made_format_mode
     return 1
 end
 
-# __made_task_start succeeds where a task name or --dry-run may come: not in check
-# mode, and not after --format or --json, which run no task.
+# __made_task_start succeeds where a task name, --dry-run or --timeout may come: not in
+# check mode, and not after --format or --json, which run no task.
 function __made_task_start
     __made_no_positional; and not __made_check_mode; and not __made_format_mode
 end
@@ -113,7 +113,7 @@ function __made_dry_run_mode
     set -e tokens[1]
     while set -q tokens[1]
         switch $tokens[1]
-            case -f -file --file -env-file --env-file -format --format
+            case -f -file --file -env-file --env-file -format --format -timeout --timeout
                 set -e tokens[1]
             case -dry-run --dry-run '-dry-run=*' '--dry-run=*'
                 return 0
@@ -126,20 +126,59 @@ function __made_dry_run_mode
     return 1
 end
 
+# __made_timeout_mode succeeds when --timeout is on the line before the first
+# positional word: like --dry-run, it needs a task.
+function __made_timeout_mode
+    set -l tokens (commandline -opc)
+    set -e tokens[1]
+    while set -q tokens[1]
+        switch $tokens[1]
+            case -f -file --file -env-file --env-file -format --format
+                set -e tokens[1]
+            case -timeout --timeout '-timeout=*' '--timeout=*'
+                return 0
+            case '-*'
+            case '*'
+                return 1
+        end
+        set -e tokens[1]
+    end
+    return 1
+end
+
+# __made_timeout_value succeeds where the duration of --timeout goes.
+function __made_timeout_value
+    set -l tokens (commandline -opc)
+    contains -- $tokens[-1] -timeout --timeout
+end
+
+# __made_needs_task succeeds after --dry-run or --timeout.
+function __made_needs_task
+    __made_dry_run_mode; or __made_timeout_mode
+end
+
 # __made_mode_start succeeds where -V or a subcommand may come: where a task may, but
-# not after --dry-run, which needs a task.
+# not after a flag that needs a task.
 function __made_mode_start
-    __made_task_start; and not __made_dry_run_mode
+    __made_task_start; and not __made_needs_task
 end
 
-# __made_list_start succeeds where -l may come: not in check mode or after --dry-run.
+# __made_list_start succeeds where -l may come: not in check mode or after a flag that
+# needs a task.
 function __made_list_start
-    __made_no_positional; and not __made_check_mode; and not __made_dry_run_mode
+    __made_no_positional; and not __made_check_mode; and not __made_needs_task
 end
 
-# __made_format_start succeeds where --format and --json may come: not after --dry-run.
+# __made_format_start succeeds where --format and --json may come: not after a flag
+# that needs a task.
 function __made_format_start
-    __made_no_positional; and not __made_dry_run_mode
+    __made_no_positional; and not __made_needs_task
+end
+
+# __made_check_start succeeds where --check, --strict and --host may come: not after
+# --timeout, which --check refuses.
+function __made_check_start
+    __made_no_positional; and not __made_timeout_mode
 end
 
 # __made_list_names runs made --list-names, which gives up parsing after 1.5s;
@@ -186,16 +225,17 @@ complete -c made -n __made_no_positional -s f -l file -r -F -d 'Markdown file to
 complete -c made -n __made_task_start -l env-file -r -F -d 'Load variables for the task from a .env file'
 complete -c made -n __made_no_positional -l no-chdir -d 'Run the task in the current directory'
 complete -c made -n __made_task_start -l dry-run -d 'Print what the task would run without running it'
-complete -c made -n __made_no_positional -l check -d 'Check the task file for problems'
-complete -c made -n __made_no_positional -l strict -d 'With --check, fail on warnings too'
-complete -c made -n __made_no_positional -l host -d 'With --check, also check that interpreters are on PATH'
+complete -c made -n '__made_task_start; and not __made_timeout_mode' -l timeout -x -d 'Stop the task if it runs longer than this (30s, 5m, 1h30m)'
+complete -c made -n __made_check_start -l check -d 'Check the task file for problems'
+complete -c made -n __made_check_start -l strict -d 'With --check, fail on warnings too'
+complete -c made -n __made_check_start -l host -d 'With --check, also check that interpreters are on PATH'
 complete -c made -n __made_list_start -s l -l list -d 'List available tasks'
 complete -c made -n __made_format_start -l format -x -a 'text\t"Human-readable (default)" json\t"JSON" github\t"GitHub Actions annotations (--check only)"' -d 'Print the list or check results as text, json or github'
 complete -c made -n __made_format_start -l json -d 'Print the list or check results as JSON'
 complete -c made -n __made_mode_start -s V -l version -d 'Print version and exit'
 complete -c made -n __made_mode_start -l skill -d 'Print the agent skill (SKILL.md) and exit'
 complete -c made -n __made_no_positional -s h -l help -d 'Show help'
-complete -c made -n __made_task_start -a '(__made_tasks)'
+complete -c made -n '__made_task_start; and not __made_timeout_value' -a '(__made_tasks)'
 complete -c made -n __made_mode_start -a init -d 'Create a starter Madefile.md'
 complete -c made -n __made_mode_start -a completion -d 'Print a shell completion script'
 complete -c made -n __made_mode_start -a self-update -d 'Update made to the latest release'

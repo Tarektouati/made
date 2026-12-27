@@ -39,7 +39,7 @@ _made_file_value() {
 
 _made_tasks() {
   local -a __made_fileargs __made_tasks
-  local __made_i __made_line __made_name __made_desc __made_reply __made_dryrun=0
+  local __made_i __made_line __made_name __made_desc __made_reply __made_needtask=0
   # Forward a -f/--file value typed before the cursor. words holds the text as typed.
   for (( __made_i = 2; __made_i < CURRENT; __made_i++ )); do
     case $words[__made_i] in
@@ -54,7 +54,12 @@ _made_tasks() {
         _made_file_value "${words[__made_i]#*=}"
         __made_fileargs=(-f "$__made_reply")
         ;;
-      (-dry-run|--dry-run|-dry-run=*|--dry-run=*) __made_dryrun=1 ;;
+      (-dry-run|--dry-run|-dry-run=*|--dry-run=*|-timeout=*|--timeout=*) __made_needtask=1 ;;
+      (-env-file|--env-file) (( __made_i++ )) ;;
+      (-timeout|--timeout)
+        __made_needtask=1
+        (( __made_i++ ))
+        ;;
     esac
   done
 
@@ -67,8 +72,8 @@ _made_tasks() {
     __made_desc=${${__made_desc//\\/\\\\}//:/\\:}
     __made_tasks+=("$__made_name${__made_desc:+:$__made_desc}")
   done
-  # --dry-run needs a task, so no subcommands.
-  (( __made_dryrun )) || __made_tasks+=(
+  # --dry-run and --timeout need a task, so no subcommands.
+  (( __made_needtask )) || __made_tasks+=(
     'init:create a starter Madefile.md'
     'completion:print a shell completion script'
     'self-update:update made to the latest release'
@@ -86,12 +91,13 @@ _made() {
     '(-l --list -V --version --skill --check --strict --host --format --json)--env-file=[load variables for the task from a .env file]:file:_files' \
     '--no-chdir[run the task in the current directory]' \
     '(-l --list -V --version --skill --check --strict --host --format --json)--dry-run[print what the task would run without running it]' \
-    '(-l --list -V --version --skill --env-file --dry-run 1 *)--check[check the task file for problems]' \
-    '(-l --list -V --version --skill --env-file --dry-run 1 *)--strict[with --check, fail on warnings too]' \
-    '(-l --list -V --version --skill --env-file --dry-run 1 *)--host[with --check, also check that interpreters are on PATH]' \
-    '(-l --list --env-file --dry-run)'{-l,--list}'[list available tasks]' \
-    '(--format --json --env-file --dry-run -V --version --skill 1 *)--format=[print the list or check results as]:format:(text json github)' \
-    '(--format --json --env-file --dry-run -V --version --skill 1 *)--json[print the list or check results as JSON]' \
+    '(-l --list -V --version --skill --check --strict --host --format --json)--timeout=[stop the task if it runs longer than this]:duration (30s, 5m, 1h30m): ' \
+    '(-l --list -V --version --skill --env-file --dry-run --timeout 1 *)--check[check the task file for problems]' \
+    '(-l --list -V --version --skill --env-file --dry-run --timeout 1 *)--strict[with --check, fail on warnings too]' \
+    '(-l --list -V --version --skill --env-file --dry-run --timeout 1 *)--host[with --check, also check that interpreters are on PATH]' \
+    '(-l --list --env-file --dry-run --timeout)'{-l,--list}'[list available tasks]' \
+    '(--format --json --env-file --dry-run --timeout -V --version --skill 1 *)--format=[print the list or check results as]:format:(text json github)' \
+    '(--format --json --env-file --dry-run --timeout -V --version --skill 1 *)--json[print the list or check results as JSON]' \
     '(- *)'{-V,--version}'[print version and exit]' \
     '(- *)--skill[print the agent skill (SKILL.md) and exit]' \
     '(- *)'{-h,--help}'[show help]' \

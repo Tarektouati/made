@@ -174,12 +174,12 @@ __made_list_names() {
 _made() {
     local -a __made_words=() __made_fileargs=()
     local __made_cword __made_cur __made_prev
-    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0 __made_dryrun=0 __made_formatmode=0 __made_flags
+    local __made_i __made_w __made_first="" __made_firstidx=0 __made_checkmode=0 __made_dryrun=0 __made_timeout=0 __made_formatmode=0 __made_flags
     COMPREPLY=()
     __made_split_words
 
-    # Scan the words before the cursor for a -f/--file value, the --check, --dry-run
-    # and output format flags, and the first positional word. Go's flag package stops
+    # Scan the words before the cursor for a -f/--file value, the --check, --dry-run,
+    # --timeout and output format flags, and the first positional word. Go's flag package stops
     # at the first non-flag, like this loop. __made_split_words has joined "--file=x"
     # back if bash split it on "=". A separate "=" word was typed with spaces, and Go
     # reads it as the file name.
@@ -191,6 +191,11 @@ _made() {
                 __made_checkmode=1
                 ;;
             -dry-run | --dry-run | -dry-run=* | --dry-run=*) __made_dryrun=1 ;;
+            -timeout | --timeout)
+                __made_timeout=1
+                __made_i=$((__made_i + 1))
+                ;;
+            -timeout=* | --timeout=*) __made_timeout=1 ;;
             -f | -file | --file)
                 if ((__made_i + 1 < __made_cword)); then
                     __made_fileargs=(-f "$(__made_file_value "${__made_words[__made_i+1]}")")
@@ -257,6 +262,10 @@ _made() {
             COMPREPLY=($(compgen -W "text json github" -- "$__made_cur")) || :
             return 0
             ;;
+        -timeout | --timeout) # a duration: nothing to offer
+            compopt +o default 2>/dev/null || :
+            return 0
+            ;;
     esac
 
     # --check takes no task, and --strict and --host need --check: offer only the
@@ -278,14 +287,21 @@ _made() {
         return 0
     fi
 
-    # --dry-run needs a task: no -l, -V or subcommands.
-    if ((__made_dryrun)) && [[ $__made_cur == -* ]]; then
-        COMPREPLY=($(compgen -W "-f --file --env-file --no-chdir -h --help" -- "$__made_cur")) || :
+    # --dry-run and --timeout need a task: no -l, -V or subcommands.
+    if ((__made_dryrun || __made_timeout)) && [[ $__made_cur == -* ]]; then
+        __made_flags="-f --file --env-file --no-chdir -h --help"
+        if ((!__made_dryrun)); then
+            __made_flags="$__made_flags --dry-run"
+        fi
+        if ((!__made_timeout)); then
+            __made_flags="$__made_flags --timeout"
+        fi
+        COMPREPLY=($(compgen -W "$__made_flags" -- "$__made_cur")) || :
         return 0
     fi
 
     if [[ $__made_cur == -* ]]; then
-        COMPREPLY=($(compgen -W "-f --file --env-file --no-chdir --dry-run --check --strict --host -l --list --format --json -V --version --skill -h --help" -- "$__made_cur")) || :
+        COMPREPLY=($(compgen -W "-f --file --env-file --no-chdir --dry-run --timeout --check --strict --host -l --list --format --json -V --version --skill -h --help" -- "$__made_cur")) || :
         return 0
     fi
 
@@ -300,7 +316,7 @@ _made() {
             __made_quote "$__made_ctx" "${__made_name#"$__made_kept"}"
             COMPREPLY+=("$__made_q")
         fi
-    done < <(__made_list_names ${__made_fileargs[@]+"${__made_fileargs[@]}"} || :; ((__made_dryrun)) || printf '%s\n' init completion self-update)
+    done < <(__made_list_names ${__made_fileargs[@]+"${__made_fileargs[@]}"} || :; ((__made_dryrun || __made_timeout)) || printf '%s\n' init completion self-update)
     return 0
 }
 
