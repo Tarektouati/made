@@ -7,6 +7,7 @@ import (
 	"os/signal"
 	"sync"
 	"syscall"
+	"time"
 )
 
 // taskSignals returns the signals that interrupt made while a task runs, leaving out
@@ -42,27 +43,44 @@ func (s signalReceived) Error() string { return s.sig.String() + " signal receiv
 func (s signalReceived) Signal() os.Signal { return s.sig }
 
 // notifySignal is signal.NotifyContext that also remembers which signal arrived and
-// lets a second one force teardown; see watchSignals. stop also releases the signal
-// handler.
-func notifySignal(sigs ...os.Signal) (ctx context.Context, force <-chan struct{}, stop func(), received func() os.Signal) {
+// lets a second one force teardown, and that also cancels after timeout; see
+// watchSignals. stop also releases the signal handler.
+func notifySignal(timeout time.Duration, sigs ...os.Signal) (ctx context.Context, force <-chan struct{}, stop func(), received func() os.Signal) {
 	ch := make(chan os.Signal, 2)
 	signal.Notify(ch, sigs...)
-	ctx, force, unwatch, received := watchSignals(ch)
+	ctx, force, unwatch, received := watchSignals(ch, timeout)
 	return ctx, force, func() { signal.Stop(ch); unwatch() }, received
 }
 
 // watchSignals cancels ctx on the first value from ch, and received reports that
-// signal (nil if none came). force is closed by a second value, so a second Ctrl-C can
-// skip the task's grace period. stop releases the watching goroutine and ctx; it is
-// safe to call more than once.
-func watchSignals(ch <-chan os.Signal) (ctx context.Context, force <-chan struct{}, stop func(), received func() os.Signal) {
+// signal (nil if none came). Without one, ctx is cancelled after timeout, unless that is
+// 0 (see timedOut). Only the first of the two counts. force is closed by the next value
+// from ch, so a second Ctrl-C, or the first one after the timeout, can skip the task's
+// grace period. stop releases the watching goroutine and ctx, whose cause no longer
+// changes; it is safe to call more than once.
+func watchSignals(ch <-chan os.Signal, timeout time.Duration) (ctx context.Context, force <-chan struct{}, stop func(), received func() os.Signal) {
 	ctx, cancel := context.WithCancelCause(context.Background())
 	forceCh := make(chan struct{})
 	quit := make(chan struct{})
 	go func() {
+		var expired <-chan time.Time // nil, so never ready, without a timeout
+		if timeout > 0 {
+			timer := time.NewTimer(timeout)
+			defer timer.Stop()
+			expired = timer.C
+		}
 		select {
 		case s := <-ch:
 			cancel(signalReceived{s})
+		case <-expired:
+			// A signal already waiting goes first: read below, it would force the
+			// teardown.
+			select {
+			case s := <-ch:
+				cancel(signalReceived{s})
+			default:
+				cancel(taskTimedOut{timeout})
+			}
 		case <-quit:
 			return
 		}

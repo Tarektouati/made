@@ -81,6 +81,7 @@ its arguments:
 | `made --list --json` | List tasks as JSON (prefer this to parse; `-l` / `--list` alone prints text for people) |
 | `made --dry-run <task> [args...]` | Show what the task would run, without running it |
 | `made <task> [--] [args...]` | Run a task; everything after the name goes to the script |
+| `made --timeout 5m <task> [args...]` | Run a task, but stop it and exit `124` if it runs longer than 5 minutes |
 | `made --check` | Report problems in the task file; runs nothing |
 | `made --check --strict` | Also fail on warnings |
 | `made --check --host` | Also check that each task's interpreter is on PATH |
@@ -120,6 +121,8 @@ exit `0` means the task would start. There is no JSON form.
   language; empty code block. Also `made --check` when it finds errors (or
   warnings, with `--strict`): then stdout still holds the report.
 - `2`: usage error (bad flag or combination).
+- `124`: `--timeout` stopped the task; stderr says `timed out after`. The value needs a
+  unit (`30s`, `5m`, `1h30m`), and the flag goes before the task name.
 - `126` / `127`: the task's interpreter is not executable / not on PATH.
 - When `made` cannot list or check at all, the message is text on stderr and
   stdout is empty, even with `--json`. Parse stdout only when it is not empty.

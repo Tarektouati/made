@@ -4,12 +4,17 @@ package main
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/Tarektouati/made/internal/display"
+	"github.com/Tarektouati/made/internal/runner"
+	"github.com/Tarektouati/made/internal/task"
 	"github.com/Tarektouati/made/internal/testenv"
 )
 
@@ -41,6 +46,40 @@ func TestRunSignalExitCode(t *testing.T) {
 		{name: "exit 3", args: []string{"-f", f, "exit3"}, wantCode: 3, notStderr: noRunnerErr},
 		{name: "exit 255", args: []string{"-f", f, "exit255"}, wantCode: 255, notStderr: noRunnerErr},
 	})
+}
+
+// TestTimedOutTaskExitsZero checks that a task that handles the timeout's SIGTERM and
+// exits 0 has still timed out. os/exec then reports context.Canceled, not success. The
+// task is cancelled once its trap is set, not after a delay.
+func TestTimedOutTaskExitsZero(t *testing.T) {
+	requireCmd(t, "bash")
+	dir := t.TempDir()
+	ready := filepath.Join(dir, "ready")
+	ctx, cancel := context.WithCancelCause(context.Background())
+	defer cancel(nil)
+	done := make(chan error, 1)
+	go func() {
+		script := "trap 'exit 0' TERM\n: > ready\n" + hangScript + "exit 1\n"
+		done <- runner.Run(ctx, nil, task.Task{Name: "t", Lang: "bash", Script: script}, dir, nil)
+	}()
+	for {
+		if _, err := os.Stat(ready); err == nil {
+			break
+		}
+		select {
+		case err := <-done:
+			t.Fatalf("the task ended before it was cancelled: %v", err)
+		case <-time.After(10 * time.Millisecond):
+		}
+	}
+	cancel(taskTimedOut{time.Minute})
+	err := <-done
+	if !errors.Is(err, context.Canceled) {
+		t.Errorf("Run = %v, want context.Canceled: the trap did not exit 0", err)
+	}
+	if _, ok := timedOut(ctx, err); !ok {
+		t.Errorf("timedOut(ctx, %v) = false, want true", err)
+	}
 }
 
 // TestRunEscapesControlCharsInPaths covers every message that echoes a path: a

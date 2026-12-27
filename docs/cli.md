@@ -6,7 +6,7 @@ output, how arguments reach a task, environment files, the new-version notice, a
 ## Synopsis
 
 ```
-made [-f file] [--env-file path] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]
+made [-f file] [--env-file path] [--no-chdir] [--dry-run] [--timeout duration] [-l] [-V] [task [--] [args...]]
 made [-f file] -l [--json]
 made [-f file] --check [--strict] [--host] [--format <text|json|github>]
 made init [--force]
@@ -21,6 +21,7 @@ made --skill
 | `--env-file` | | Load variables for the task from a `.env` file, a path relative to the current directory. Variables already set win; no file is ever loaded without this flag. See [Environment files](#environment-files) |
 | `--no-chdir` | | Run the task in the current directory instead of the task file's directory |
 | `--dry-run` | | Print what the task would run (file, directory, interpreter, arguments, script) without running it; see [Dry run](#dry-run) |
+| `--timeout` | no limit | Stop the task if it runs longer than this duration (`30s`, `5m`, `1h30m`) and exit with `124` |
 | `--check` | | Check the task file for problems instead of running a task; see [Checking a Madefile](checking.md) |
 | `--strict` | | With `--check`, fail on warnings too |
 | `--host` | | With `--check`, also check that each task's interpreter is on PATH; see [Checking against this machine](checking.md#checking-against-this-machine) |

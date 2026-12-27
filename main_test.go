@@ -178,7 +178,7 @@ func TestFlagErrors(t *testing.T) {
 func TestUsage(t *testing.T) {
 	f := writeRunTasks(t)
 	wantHelp := []string{
-		"Usage: made [-f file] [--env-file path] [--no-chdir] [--dry-run] [-l] [-V] [task [--] [args...]]",
+		"Usage: made [-f file] [--env-file path] [--no-chdir] [--dry-run] [--timeout duration] [-l] [-V] [task [--] [args...]]",
 		"made [-f file] -l [--json]",
 		"made [-f file] --check [--strict] [--host] [--format <text|json|github>]",
 		"made init [--force]",
@@ -188,6 +188,7 @@ func TestUsage(t *testing.T) {
 		"    --env-file <path>",
 		"    --no-chdir",
 		"    --dry-run",
+		"    --timeout <duration>",
 		"    --check",
 		"    --strict",
 		"    --host",
@@ -198,7 +199,7 @@ func TestUsage(t *testing.T) {
 		"    --skill",
 		"-h, --help",
 	}
-	notHelp := []string{"list-names", "\n  -file", "\n  -list", "\n  -version", "\n  -no-chdir", "\n  -format", "\n  -json", "\n  -skill"}
+	notHelp := []string{"list-names", "\n  -file", "\n  -list", "\n  -version", "\n  -no-chdir", "\n  -format", "\n  -json", "\n  -skill", "\n  -timeout"}
 
 	var cases []runCase
 	for _, arg := range []string{"-h", "--help", "-help"} {
@@ -221,7 +222,7 @@ func TestUsage(t *testing.T) {
 		t.Fatalf("usage has no Options: section\n%s", &stdout)
 	}
 	prev := -1
-	for _, name := range []string{"--file", "--env-file", "--no-chdir", "--dry-run", "--check", "--strict", "--host", "--list", "--format", "--json", "--version", "--skill", "--help"} {
+	for _, name := range []string{"--file", "--env-file", "--no-chdir", "--dry-run", "--timeout", "--check", "--strict", "--host", "--list", "--format", "--json", "--version", "--skill", "--help"} {
 		i := strings.Index(opts, name)
 		if i <= prev {
 			t.Errorf("%s at %d in the options list, want it after the previous flag (at %d)\n%s", name, i, prev, opts)
@@ -367,7 +368,7 @@ func TestWatchSignals(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(fmt.Sprintf("signals=%d", tt.signals), func(t *testing.T) {
 			sigs := make(chan os.Signal, 2)
-			ctx, force, stop, received := watchSignals(sigs)
+			ctx, force, stop, received := watchSignals(sigs, 0)
 			defer stop()
 			for range tt.signals {
 				sigs <- os.Interrupt
