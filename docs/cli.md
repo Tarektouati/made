@@ -21,7 +21,7 @@ made --skill
 | `--env-file` | | Load variables for the task from a `.env` file, a path relative to the current directory. Variables already set win; no file is ever loaded without this flag. See [Environment files](#environment-files) |
 | `--no-chdir` | | Run the task in the current directory instead of the task file's directory |
 | `--dry-run` | | Print what the task would run (file, directory, interpreter, arguments, script) without running it; see [Dry run](#dry-run) |
-| `--timeout` | no limit | Stop the task if it runs longer than this duration (`30s`, `5m`, `1h30m`) and exit with `124` |
+| `--timeout` | no limit | Stop the task if it runs longer than this duration (`30s`, `5m`, `1h30m`) and exit with `124`; see [Timeout](#timeout) |
 | `--check` | | Check the task file for problems instead of running a task; see [Checking a Madefile](checking.md) |
 | `--strict` | | With `--check`, fail on warnings too |
 | `--host` | | With `--check`, also check that each task's interpreter is on PATH; see [Checking against this machine](checking.md#checking-against-this-machine) |
@@ -120,7 +120,7 @@ Running `made` with no task lists the tasks, same as `--list`. When a task runs,
 `made` exits with the script's exit code, so it composes with `&&`, CI steps, and
 git hooks (see [Pre-commit and prek](pre-commit.md)). A task killed by signal
 n makes `made` exit with `128+n`, as shells report it: `137` for `kill -9`, `141` for
-`SIGPIPE` (e.g. `made task | head -1`). An unknown task prints an error and the task list, and exits with `1`; when up to three task names are close to what was typed (a small typo, different letter case, or a name that starts with it), a `made: hint: did you mean "build"?` line on stderr names them first. `--dry-run` exits like a run that could not start the task, and `0` otherwise (see [Dry run](#dry-run)). A Madefile found in a parent directory that someone else owns or could change is refused with `1` (see [How it works](how-it-works.md)). A task whose code block is empty or blank exits with `1` without running anything. If the task's interpreter can't be started, `made` exits with `127` (not on `PATH`) or `126` (found but not executable); see [Supported languages](languages.md). It also exits with `126` when the OS refuses to start the task because the script, or the task's arguments plus environment, are too large; see [How it works](how-it-works.md).
+`SIGPIPE` (e.g. `made task | head -1`). A task stopped by `--timeout` exits with `124` (see [Timeout](#timeout)). An unknown task prints an error and the task list, and exits with `1`; when up to three task names are close to what was typed (a small typo, different letter case, or a name that starts with it), a `made: hint: did you mean "build"?` line on stderr names them first. `--dry-run` exits like a run that could not start the task, and `0` otherwise (see [Dry run](#dry-run)). A Madefile found in a parent directory that someone else owns or could change is refused with `1` (see [How it works](how-it-works.md)). A task whose code block is empty or blank exits with `1` without running anything. If the task's interpreter can't be started, `made` exits with `127` (not on `PATH`) or `126` (found but not executable); see [Supported languages](languages.md). It also exits with `126` when the OS refuses to start the task because the script, or the task's arguments plus environment, are too large; see [How it works](how-it-works.md).
 `-l`/`--list` always lists and ignores any task name after it, even an unknown one:
 `made -l build` lists the tasks without running `build`.
 
@@ -140,6 +140,41 @@ names line up. An emoji sequence (a ZWJ sequence such as 👨‍👩‍👧, a s
 flag) counts as one two-cell emoji, the way terminals that cluster graphemes draw it
 (iTerm2, Terminal.app, Ghostty, WezTerm, kitty). Terminals that draw each code point
 separately, and ambiguous-width characters, may still be off.
+
+## Timeout
+
+`made --timeout 5m task [args...]` stops the task if it is still running after five
+minutes, so a hung task cannot block a CI job or a git hook. `made` then prints a
+message on stderr and exits with `124`, like `timeout(1)`:
+
+```
+$ made --timeout 5m test
+made: task "test" timed out after 5m0s
+```
+
+The whole task is stopped, not only its interpreter, the way a `SIGTERM` sent to
+`made` stops it: `SIGTERM` first, then `SIGKILL` for whatever is still running 3 seconds
+later (see [How it works](how-it-works.md)). `made` prints the message and exits once
+that is done, so up to 3 seconds after the timeout. Ctrl-C during those seconds sends
+`SIGKILL` right away.
+
+- The value is a number with a unit, or several: `90s`, `5m`, `1h30m`, `500ms`. Zero, a
+  negative or empty value (an unset variable, for example) and a number without a unit
+  exit with `2` and run nothing.
+- A task that finishes in time keeps its own exit code. One that has timed out gives
+  `124` even if it handles `SIGTERM` and exits with `0`, or has to be killed. A task can
+  also exit with `124` itself; only a timeout prints the message.
+- If `made` receives a signal before the timeout, the timeout no longer applies and `made`
+  exits as it does without one (usually `128+n`; see [How it works](how-it-works.md)).
+- The time counts from the start of the task, so it does not cover reading an
+  [`--env-file`](#environment-files), which waits for a slow pipe.
+- `--timeout` goes before the task name; after it, it is passed to the task. It needs a
+  task and can't be combined with `-l`, `-V`, `--check`, `--skill`, `--format` or
+  `--json`, or `init`, `completion` and `self-update`; these exit with `2`. With
+  `--dry-run` the value is checked but not shown, as nothing runs.
+- On [Windows](installation.md#windows-best-effort) only the interpreter is stopped, at
+  once; processes the task started, and with Git Bash the script itself, may keep
+  running.
 
 ## Dry run
 

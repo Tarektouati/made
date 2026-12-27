@@ -198,6 +198,11 @@ After a teardown `made` exits with `128+n` for signal `n`: `130` for
 `SIGQUIT`, whatever status the task itself ended with.
 A second Ctrl-C (or any second handled signal) during the grace period sends `SIGKILL` right away.
 
+`--timeout` stops a task that runs too long through the same teardown as a `SIGTERM`,
+also when stdin is a terminal: the task has not received anything yet, so there is no
+first grace period as for Ctrl-C. `made` then exits with `124`. Whichever comes first, a
+signal or the timeout, decides the exit code; see [Timeout](cli.md#timeout).
+
 `SIGKILL` sent to `made` itself can't be handled. On Linux the interpreter is still
 killed when `made` dies (via `PR_SET_PDEATHSIG`), but processes the script spawned
 may survive; macOS has no equivalent, so there the task keeps running.
