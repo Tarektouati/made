@@ -181,6 +181,10 @@ var fallbacks = map[string][]string{"python": {"python"}}
 // $argv in fish, sys.argv[1:] in python, process.argv.slice(1) in node, ARGV in ruby,
 // and @ARGV in perl.
 //
+// Any env entries ("NAME=value") are added to the task's environment, except those whose
+// name the current process already has set, even to an empty value. They do not affect
+// the interpreter lookup, which uses the current process's PATH.
+//
 // Cancelling ctx (e.g. on SIGINT) tears down the whole task, not just the interpreter,
 // so spawned grandchildren are not orphaned: the task's process group, or when stdin is
 // a terminal (and the task shares made's group) the interpreter and its descendants, is
@@ -196,7 +200,7 @@ var fallbacks = map[string][]string{"python": {"python"}}
 // An empty or blank script (see EmptyScript) returns an error before anything runs,
 // as does one containing a NUL byte, which cannot be passed as an argument. On Linux
 // the interpreter is also killed if made itself dies.
-func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, args []string) error {
+func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, args []string, env ...string) error {
 	c, err := Prepare(t, dir, args)
 	if err != nil {
 		return err
@@ -206,6 +210,12 @@ func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, ar
 	// themselves and can find the relative-entry binary made skipped.
 	cmd := exec.CommandContext(ctx, c.Path, c.Args[1:]...)
 	cmd.Dir = c.Dir
+	if len(env) > 0 {
+		// os/exec keeps the last of duplicate names, so an inherited variable wins.
+		// cmd.Environ, unlike os.Environ, has PWD set to cmd.Dir, which os/exec no longer
+		// adds once cmd.Env is set.
+		cmd.Env = slices.Concat(env, cmd.Environ())
+	}
 	cmd.Stdin = os.Stdin
 	cmd.Stdout = os.Stdout
 	cmd.Stderr = os.Stderr
@@ -218,7 +228,7 @@ func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, ar
 	if err := cmd.Start(); err != nil {
 		if argListTooLong(err) {
 			e := &ArgLimitError{Task: t.Name, Interp: filepath.Base(cmd.Path), ScriptLen: ScriptLen(t.Lang, t.Script),
-				ArgCount: len(args), EnvLen: envLen(), Err: err, lim: hostLimits()}
+				ArgCount: len(args), EnvLen: envLen(cmd.Environ()), Err: err, lim: hostLimits()}
 			for _, a := range args {
 				e.ArgsLen += argLen(a)
 			}
