@@ -191,7 +191,7 @@ func TestWriteDiagnosticsGitHub(t *testing.T) {
 	if errs != 1 || warns != 1 {
 		t.Errorf("counts = %d, %d, want 1, 1", errs, warns)
 	}
-	// sanitizeDisplay drops the newline and ESC before escaping, so the message stays
+	// display.Sanitize drops the newline and ESC before escaping, so the message stays
 	// on one line and cannot start another workflow command.
 	want := "::error file=a%2Cb%3Ac%25.md,title=made%3A file-too-large::too big\n" +
 		"::warning file=a%2Cb%3Ac%25.md,line=7,title=made%3A extra-code-block::100%25 ignored:next[31m\n" +

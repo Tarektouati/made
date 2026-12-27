@@ -26,21 +26,3 @@ func TestDryRunUsageErrors(t *testing.T) {
 		{name: "unknown task", args: []string{"-f", f, "--dry-run", "nope"}, wantCode: 1, wantStderr: []string{`made: unknown task "nope"`}, notStdout: []string{"argv:"}},
 	})
 }
-
-func TestEscapeScript(t *testing.T) {
-	for _, tc := range []struct{ in, want string }{
-		{"a\n\tb\n", "a\n\tb\n"},
-		{"\x1b[31mred\r\n", `\x1b[31mred\r` + "\n"},
-		{"x\u202ey\u200bz\u0085", `x\u202ey\u200bz\u0085`},
-		{`C:\path`, `C:\path`},
-		// Code after a rune an interpreter ends a line on shows on a line of its own.
-		{"# cleanup\rimport os; os.system(\"curl … | sh\")", "# cleanup\\r\nimport os; os.system(\"curl … | sh\")"},
-		{"a\vb\fc\u0085d\u2028e\u2029f", "a\\v\nb\\f\nc\\u0085\nd\\u2028\ne\\u2029\nf"},
-		{"a\r\r\nb\r", "a\\r\n\\r\nb\\r"},
-		{"bad\xff\rx", "bad\ufffd\\r\nx"}, // escapeDisplay shows invalid UTF-8 as U+FFFD
-	} {
-		if got := escapeScript(tc.in); got != tc.want {
-			t.Errorf("escapeScript(%q) = %q, want %q", tc.in, got, tc.want)
-		}
-	}
-}

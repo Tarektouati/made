@@ -12,6 +12,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tarektouati/made/internal/display"
 	"github.com/Tarektouati/made/internal/testenv"
 )
 
@@ -353,7 +354,7 @@ func TestRunRefusesUntrustedParentMadefile(t *testing.T) {
 	}
 	chmod(t, mf, 0o666)
 	refusal := []string{"made: refusing " + mf + " found in a parent directory: it is world-writable (mode 0666)",
-		"made: hint: ", "made -f " + shellQuotePath(mf)}
+		"made: hint: ", "made -f " + display.ShellQuotePath(mf)}
 	checkRunCases(t, []runCase{
 		{name: "task", args: []string{"touch"}, wantCode: 1, wantStderr: refusal},
 		{name: "list", args: []string{"--list"}, wantCode: 1, wantStderr: refusal, notStdout: []string{"touch"}},
