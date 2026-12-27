@@ -1,9 +1,8 @@
 //go:build unix
 
-package main
+package discover
 
 import (
-	"bytes"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,7 +11,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/Tarektouati/made/internal/display"
 	"github.com/Tarektouati/made/internal/testenv"
 )
 
@@ -36,16 +34,16 @@ func chmod(t *testing.T, path string, mode os.FileMode) {
 	}
 }
 
-// wantUntrusted checks that err is an *untrustedError for path with problem, whose
+// wantUntrusted checks that err is an *UntrustedError for path with problem, whose
 // message names subject.
 func wantUntrusted(t *testing.T, err error, path string, problem trustProblem, subject string) {
 	t.Helper()
-	var ue *untrustedError
+	var ue *UntrustedError
 	if !errors.As(err, &ue) {
-		t.Fatalf("err = %v, want an *untrustedError", err)
+		t.Fatalf("err = %v, want an *UntrustedError", err)
 	}
-	if ue.path != path || ue.problem != problem {
-		t.Errorf("untrustedError = {path %q, problem %d}, want {path %q, problem %d}", ue.path, ue.problem, path, problem)
+	if ue.Path != path || ue.problem != problem {
+		t.Errorf("UntrustedError = {path %q, problem %d}, want {path %q, problem %d}", ue.Path, ue.problem, path, problem)
 	}
 	if !strings.Contains(err.Error(), subject) {
 		t.Errorf("err = %q, want it to name %q", err, subject)
@@ -72,10 +70,10 @@ func TestResolveFileRefusesWritableParentMadefile(t *testing.T) {
 			chmod(t, mf, tt.file)
 			chmod(t, root, tt.dir)
 			t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
-			res, err := resolveFile("")
+			res, err := Resolve("")
 			wantUntrusted(t, err, mf, tt.problem, tt.subject)
-			if res.path != mf || !res.fromParent {
-				t.Errorf("resolveFile = %+v, want the refused path %q from a parent", res, mf)
+			if res.Path != mf || !res.FromParent {
+				t.Errorf("Resolve = %+v, want the refused path %q from a parent", res, mf)
 			}
 		})
 	}
@@ -98,12 +96,12 @@ func TestResolveFileAcceptsTrustedParentMadefile(t *testing.T) {
 			chmod(t, mf, tt.file)
 			chmod(t, root, tt.dir)
 			t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
-			res, err := resolveFile("")
+			res, err := Resolve("")
 			if err != nil {
-				t.Fatalf("resolveFile: %v", err)
+				t.Fatalf("Resolve: %v", err)
 			}
-			if res.path != mf || !res.fromParent {
-				t.Errorf("resolveFile = %+v, want path %q from a parent", res, mf)
+			if res.Path != mf || !res.FromParent {
+				t.Errorf("Resolve = %+v, want path %q from a parent", res, mf)
 			}
 		})
 	}
@@ -119,12 +117,12 @@ func TestResolveFileDoesNotCheckCwdOrExplicit(t *testing.T) {
 	chmod(t, root, 0o777)
 	t.Cleanup(func() { _ = os.Chmod(root, 0o700) })
 
-	if res, err := resolveFile(mf); err != nil || !res.explicit {
-		t.Errorf("resolveFile(-f %q) = %+v, %v; want it used as given", mf, res, err)
+	if res, err := Resolve(mf); err != nil || !res.Explicit {
+		t.Errorf("Resolve(-f %q) = %+v, %v; want it used as given", mf, res, err)
 	}
 	t.Chdir(root)
-	if res, err := resolveFile(""); err != nil || res.path != "Madefile.md" || res.fromParent {
-		t.Errorf("resolveFile in the Madefile's directory = %+v, %v; want Madefile.md", res, err)
+	if res, err := Resolve(""); err != nil || res.Path != "Madefile.md" || res.FromParent {
+		t.Errorf("Resolve in the Madefile's directory = %+v, %v; want Madefile.md", res, err)
 	}
 }
 
@@ -159,10 +157,10 @@ func TestResolveFileChecksBothEndsOfASymlink(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(shared, 0o700) })
 			t.Chdir(filepath.Join(root, "a"))
 
-			res, err := resolveFile("")
+			res, err := Resolve("")
 			if tt.problem == trustOK {
-				if err != nil || res.path != mf {
-					t.Errorf("resolveFile = %+v, %v; want %q", res, err, mf)
+				if err != nil || res.Path != mf {
+					t.Errorf("Resolve = %+v, %v; want %q", res, err, mf)
 				}
 				return
 			}
@@ -211,10 +209,10 @@ func TestResolveFileChecksEveryHopOfASymlinkChain(t *testing.T) {
 			t.Cleanup(func() { _ = os.Chmod(filepath.Join(base, "mid"), 0o700) })
 			t.Chdir(filepath.Join(base, "proj", "a"))
 
-			res, err := resolveFile("")
+			res, err := Resolve("")
 			if tt.problem == trustOK {
-				if err != nil || res.path != mf {
-					t.Errorf("resolveFile = %+v, %v; want %q", res, err, mf)
+				if err != nil || res.Path != mf {
+					t.Errorf("Resolve = %+v, %v; want %q", res, err, mf)
 				}
 				return
 			}
@@ -235,7 +233,7 @@ func TestResolveFileChecksEveryHopOfASymlinkChain(t *testing.T) {
 		symlink(t, "sub/../tasks.md", mf) // not filepath.Join, which would clean away the ".."
 		chmod(t, filepath.Join(base, "elsewhere", "tasks.md"), 0o666)
 		t.Chdir(filepath.Join(base, "proj", "a"))
-		_, err = resolveFile("")
+		_, err = Resolve("")
 		wantUntrusted(t, err, mf, worldWritable, "its target "+filepath.Join(base, "elsewhere", "tasks.md"))
 	})
 }
@@ -251,20 +249,20 @@ func TestReadMadefileRefusesSwappedParentMadefile(t *testing.T) {
 	proj := filepath.Join(base, "proj")
 	testenv.MkTree(t, proj, ".git/", "Madefile.md", "a/")
 	t.Chdir(filepath.Join(proj, "a"))
-	res, err := resolveFile("")
+	res, err := Resolve("")
 	if err != nil {
-		t.Fatalf("resolveFile: %v", err)
+		t.Fatalf("Resolve: %v", err)
 	}
-	if res.trusted == nil {
-		t.Fatal("resolveFile returned no trusted FileInfo for a parent Madefile")
+	if res.Trusted == nil {
+		t.Fatal("Resolve returned no trusted FileInfo for a parent Madefile")
 	}
 
 	if err = os.Rename(proj, proj+".old"); err != nil {
 		t.Fatal(err)
 	}
 	testenv.MkTree(t, proj, ".git/", "Madefile.md", "a/")
-	if _, _, err = readMadefile(res.path, false, res.trusted); !errors.Is(err, errChangedAfterCheck) {
-		t.Errorf("readMadefile after the swap: err = %v, want %v", err, errChangedAfterCheck)
+	if _, _, err = Read(res.Path, false, res.Trusted); !errors.Is(err, errChangedAfterCheck) {
+		t.Errorf("Read after the swap: err = %v, want %v", err, errChangedAfterCheck)
 	}
 }
 
@@ -311,14 +309,14 @@ func TestFindMadefileStopsAfterHome(t *testing.T) {
 
 	t.Setenv("HOME", home)
 	t.Chdir(cwd)
-	if res, err := resolveFile(""); err == nil {
-		t.Errorf("resolveFile with HOME=%q = %+v, want not found above HOME", home, res)
+	if res, err := Resolve(""); err == nil {
+		t.Errorf("Resolve with HOME=%q = %+v, want not found above HOME", home, res)
 	}
 
 	// HOME itself is still searched.
 	testenv.MkTree(t, base, "home/Madefile.md")
-	if res, err := resolveFile(""); err != nil || res.path != filepath.Join(home, "Madefile.md") {
-		t.Errorf("resolveFile = %+v, %v; want the Madefile in HOME", res, err)
+	if res, err := Resolve(""); err != nil || res.Path != filepath.Join(home, "Madefile.md") {
+		t.Errorf("Resolve = %+v, %v; want the Madefile in HOME", res, err)
 	}
 	if err := os.Remove(filepath.Join(home, "Madefile.md")); err != nil {
 		t.Fatal(err)
@@ -330,46 +328,16 @@ func TestFindMadefileStopsAfterHome(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("HOME", link)
-	if res, err := resolveFile(""); err == nil {
-		t.Errorf("resolveFile with HOME=%q = %+v, want not found above HOME", link, res)
+	if res, err := Resolve(""); err == nil {
+		t.Errorf("Resolve with HOME=%q = %+v, want not found above HOME", link, res)
 	}
 
 	// No stop for an empty or relative HOME, or one outside the walk.
 	for _, h := range []string{"", "home", filepath.Join(base, "elsewhere")} {
 		t.Setenv("HOME", h)
-		if res, err := resolveFile(""); err != nil || res.path != filepath.Join(base, "Madefile.md") {
-			t.Errorf("resolveFile with HOME=%q = %+v, %v; want %q", h, res, err, filepath.Join(base, "Madefile.md"))
+		if res, err := Resolve(""); err != nil || res.Path != filepath.Join(base, "Madefile.md") {
+			t.Errorf("Resolve with HOME=%q = %+v, %v; want %q", h, res, err, filepath.Join(base, "Madefile.md"))
 		}
-	}
-}
-
-// TestRunRefusesUntrustedParentMadefile checks the message and exit code of every
-// command that reads the task file, and that the task does not run.
-func TestRunRefusesUntrustedParentMadefile(t *testing.T) {
-	root := parentTree(t)
-	mf := filepath.Join(root, "Madefile.md")
-	marker := filepath.Join(root, "ran")
-	if err := os.WriteFile(mf, []byte("### touch\n```sh\ntouch "+marker+"\n```\n"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	chmod(t, mf, 0o666)
-	refusal := []string{"made: refusing " + mf + " found in a parent directory: it is world-writable (mode 0666)",
-		"made: hint: ", "made -f " + display.ShellQuotePath(mf)}
-	checkRunCases(t, []runCase{
-		{name: "task", args: []string{"touch"}, wantCode: 1, wantStderr: refusal},
-		{name: "list", args: []string{"--list"}, wantCode: 1, wantStderr: refusal, notStdout: []string{"touch"}},
-		{name: "check", args: []string{"--check"}, wantCode: 1, wantStderr: refusal},
-		{name: "list-names", args: []string{"--list-names"}, wantCode: 1, notStdout: []string{"touch"}},
-		// --skill reads no task file, so the refused one does not stop it.
-		{name: "skill", args: []string{"--skill"}, wantStdout: []string{"name: made"}, notStderr: []string{"refusing"}},
-	})
-	if _, err := os.Stat(marker); err == nil {
-		t.Error("the refused task ran")
-	}
-
-	var stdout, stderr bytes.Buffer
-	if code := run([]string{"-f", mf, "--list-names"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "touch") {
-		t.Errorf("run(-f %q --list-names) = %d, stdout %q, stderr %q; want the task listed", mf, code, &stdout, &stderr)
 	}
 }
 
@@ -405,7 +373,7 @@ func TestResolveFileRefusesOtherOwner(t *testing.T) {
 			if err := os.Chown(chowned, nobody, -1); err != nil {
 				t.Fatal(err)
 			}
-			_, err := resolveFile("")
+			_, err := Resolve("")
 			wantUntrusted(t, err, mf, untrustedOwner, subject)
 			if !strings.Contains(err.Error(), "uid 65534") {
 				t.Errorf("err = %q, want it to name uid 65534", err)

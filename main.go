@@ -28,6 +28,7 @@ import (
 	"time"
 
 	"github.com/Tarektouati/made/internal/completion"
+	"github.com/Tarektouati/made/internal/discover"
 	"github.com/Tarektouati/made/internal/display"
 	"github.com/Tarektouati/made/internal/lint"
 	"github.com/Tarektouati/made/internal/parser"
@@ -38,14 +39,6 @@ import (
 	"github.com/Tarektouati/made/internal/updatecheck"
 	"golang.org/x/term"
 )
-
-// madefileNames are the task file names discovered without -f, highest priority first.
-// They are matched exactly against directory entries, so case-insensitive filesystems
-// behave like case-sensitive ones.
-var madefileNames = []string{"Madefile.md", "madefile.md", "MADEFILE.md"}
-
-// maxMadefileBytes is the largest task file made will read (discovery or -f).
-const maxMadefileBytes = 10 << 20 // 10 MiB
 
 // parseTimeout bounds how long made waits for the Markdown parser. goldmark's cost
 // grows faster than linearly on some input (unclosed links, mixed emphasis), so a
@@ -348,7 +341,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 	// task file, like --version.
 	if fs.NArg() > 0 && fs.Arg(0) == "init" {
 		if file != "" {
-			fmt.Fprintf(stderr, "made: init does not take -f; it creates %s in the current directory\n", madefileNames[0])
+			fmt.Fprintf(stderr, "made: init does not take -f; it creates %s in the current directory\n", discover.Names[0])
 			return 2
 		}
 		if f := firstSetFlag(fs, "f", "file"); f != "" {
@@ -361,7 +354,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 		ifs.BoolVar(&force, "force", false, "overwrite an existing Madefile in the current directory")
 		printInitUsage := func(w io.Writer) {
 			fmt.Fprintf(w, "Usage: made init [--force]\n\n")
-			fmt.Fprintf(w, "Create a starter %s in the current directory.\n\n", madefileNames[0])
+			fmt.Fprintf(w, "Create a starter %s in the current directory.\n\n", discover.Names[0])
 			printOptions(w, ifs, initOptions)
 		}
 		ifs.Usage = func() {}
@@ -426,29 +419,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 
-	res, err := resolveFile(file)
-	for _, s := range res.skipped {
-		fmt.Fprintf(stderr, "made: skipping %s: %s\n", display.Escape(s.path), display.EscapeErr(s.err))
+	res, err := discover.Resolve(file)
+	for _, s := range res.Skipped {
+		fmt.Fprintf(stderr, "made: skipping %s: %s\n", display.Escape(s.Path), display.EscapeErr(s.Err))
 	}
 	if err != nil {
 		fmt.Fprintf(stderr, "made: %s\n", display.EscapeErr(err))
-		if ue := (*untrustedError)(nil); errors.As(err, &ue) {
-			fmt.Fprintf(stderr, "made: hint: if you trust it, make it yours and not writable by others (chmod go-w), or run it deliberately with made -f %s\n", display.ShellQuotePath(ue.path))
+		if ue := (*discover.UntrustedError)(nil); errors.As(err, &ue) {
+			fmt.Fprintf(stderr, "made: hint: if you trust it, make it yours and not writable by others (chmod go-w), or run it deliberately with made -f %s\n", display.ShellQuotePath(ue.Path))
 		}
 		return 1
 	}
-	if len(res.others) > 0 && !listNames {
-		fmt.Fprintf(stderr, "made: using %s (also found %s)\n", display.Escape(res.path), strings.Join(res.others, ", "))
+	if len(res.Others) > 0 && !listNames {
+		fmt.Fprintf(stderr, "made: using %s (also found %s)\n", display.Escape(res.Path), strings.Join(res.Others, ", "))
 	}
-	file = res.path
+	file = res.Path
 
 	if check {
-		return runCheck(stdout, stderr, file, res.explicit, res.trusted, strict, lint.Options{Host: host}, outFormat)
+		return runCheck(stdout, stderr, file, res.Explicit, res.Trusted, strict, lint.Options{Host: host}, outFormat)
 	}
 
 	// Tab completion runs --list-names with the typed -f value, so a pipe there must
 	// fail at once rather than block or read the terminal.
-	source, regular, err := readMadefile(file, res.explicit && !listNames, res.trusted)
+	source, regular, err := discover.Read(file, res.Explicit && !listNames, res.Trusted)
 	if err != nil {
 		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Path(file), display.EscapeErr(pathOnlyOnce(file, err)))
 		return 1
@@ -493,7 +486,7 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	runTask := !list && fs.NArg() > 0
 	// Before runnableTasks, so its warnings cite lines of a file already named.
-	if runTask && res.fromParent && len(res.others) == 0 { // the duplicate note already named it
+	if runTask && res.FromParent && len(res.Others) == 0 { // the duplicate note already named it
 		fmt.Fprintf(stderr, "made: using %s\n", display.Escape(file))
 	}
 	tasks = runnableTasks(stderr, tasks)
@@ -700,8 +693,8 @@ func watchSignals(ch <-chan os.Signal) (ctx context.Context, force <-chan struct
 }
 
 // initMadefile writes the init template (see initTemplate) to Madefile.md in the current directory and
-// returns the exit code. Existing files are matched against madefileNames exactly, and
-// only regular files count, like findMadefile; parent directories are not searched, so a nested Madefile can be
+// returns the exit code. Existing files are matched against discover.Names exactly, and
+// only regular files count, like discover.Resolve; parent directories are not searched, so a nested Madefile can be
 // created on purpose. When one already exists, it refuses (exit 1) unless force is
 // set; with force it overwrites the highest-priority existing file in place, keeping
 // its name, and leaves any other Madefiles there untouched.
@@ -716,8 +709,8 @@ func initMadefile(stdout, stderr io.Writer, force bool) int {
 		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Escape(cwd), display.EscapeErr(err))
 		return 1
 	}
-	var present []string // in madefileNames priority order
-	for _, n := range madefileNames {
+	var present []string // in discover.Names priority order
+	for _, n := range discover.Names {
 		if slices.ContainsFunc(entries, func(e os.DirEntry) bool { return e.Name() == n }) && isRegularFile(n) {
 			present = append(present, n)
 		}
@@ -726,7 +719,7 @@ func initMadefile(stdout, stderr io.Writer, force bool) int {
 	if len(present) == 0 {
 		// O_EXCL never overwrites, even if a file appeared since the check or the
 		// filesystem folds case.
-		name := madefileNames[0]
+		name := discover.Names[0]
 		if err := writeTemplate(name, os.O_CREATE|os.O_EXCL); err != nil {
 			if kind, ok := notRegular(name); ok {
 				if kind != "" {
@@ -901,185 +894,18 @@ func writeTemplate(name string, flags int) error {
 	return err
 }
 
-// resolved is the task file chosen by resolveFile.
-type resolved struct {
-	path       string   // path to read; a bare name when found in the current directory
-	explicit   bool     // given with -f rather than discovered
-	fromParent bool     // discovered in a parent of the current directory
-	others     []string // other Madefile names found in the same directory, by priority
-	skipped    []skippedMadefile
-	trusted    fs.FileInfo // for a parent Madefile, the file checkParentMadefile checked
-}
-
-// skippedMadefile is a Madefile name present in a directory that could not be used.
-type skippedMadefile struct {
-	path string
-	err  error
-}
-
-// resolveFile returns the task file to read. A non-empty file (given with -f) is used
-// as is. Otherwise the nearest Madefile in the current directory or one of its parents
-// is used (see findMadefile); if there is none, resolveFile returns an error. The walk
-// starts from the physical current directory, with symlinks resolved, and on unix
-// stops after the home directory (see discoveryHome). Unusable candidates are
-// reported in skipped, also alongside the not-found error. A Madefile found in a
-// parent directory must pass checkParentMadefile, or resolveFile returns its
-// *untrustedError; the file it checked is returned in trusted, for readMadefile.
-func resolveFile(file string) (resolved, error) {
-	if file != "" {
-		return resolved{path: file, explicit: true}, nil
-	}
-	cwd, err := os.Getwd()
-	if err != nil {
-		return resolved{}, fmt.Errorf("cannot determine current directory: %w", err)
-	}
-	start := cwd
-	if physical, err := filepath.EvalSymlinks(cwd); err == nil {
-		start = physical
-	}
-	dir, name, others, skipped, ok := findMadefile(start, discoveryHome())
-	if !ok {
-		return resolved{skipped: skipped}, fmt.Errorf("no %s found in %s or its parents (use -f to choose a file, or made init to create one)", madefileNames[0], start)
-	}
-	res := resolved{path: name, others: others, skipped: skipped} // keep the short name when it's right here
-	if dir != start {
-		res.path = filepath.Join(dir, name)
-		res.fromParent = true
-		trusted, err := checkParentMadefile(res.path)
-		if err != nil {
-			return res, err
-		}
-		res.trusted = trusted
-	}
-	return res, nil
-}
-
-// findMadefile walks from start upward and returns the first directory holding a
-// regular file named exactly like one of madefileNames, with the highest-priority
-// name found and any other matching names in that directory. The walk stops after
-// the first directory containing a .git entry (a directory, or a file for worktrees
-// and submodules), or after stop when it is not empty, otherwise at the filesystem
-// root. Names that are present but
-// unusable (broken or looping symlinks, non-regular files, names that cannot be
-// looked up because a directory cannot be searched), and directories that exist
-// but cannot be listed, are returned in skipped, nearest first, and the walk goes
-// on. A regular file that cannot be read is still returned, so the caller fails on
-// it rather than running a parent's Madefile.
-func findMadefile(start, stop string) (dir, name string, others []string, skipped []skippedMadefile, ok bool) {
-	for dir = start; ; {
-		entries, err := os.ReadDir(dir)
-		boundary := false
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			skipped = append(skipped, skippedMadefile{dir, pathErrReason(err)})
-		}
-		if err == nil {
-			present := map[string]bool{}
-			for _, e := range entries {
-				present[e.Name()] = true
-			}
-			boundary = present[".git"]
-			for _, n := range madefileNames {
-				if !present[n] {
-					continue
-				}
-				if err := checkMadefile(filepath.Join(dir, n)); err != nil {
-					skipped = append(skipped, skippedMadefile{filepath.Join(dir, n), err})
-					continue
-				}
-				if name == "" {
-					name = n
-				} else {
-					others = append(others, n)
-				}
-			}
-			if name != "" {
-				return dir, name, others, skipped, true
-			}
-		}
-		parent := filepath.Dir(dir)
-		if boundary || dir == stop || parent == dir {
-			return "", "", nil, skipped, false
-		}
-		dir = parent
-	}
-}
-
-// readMadefile reads a task file of at most maxMadefileBytes. A discovered file must
-// be a regular file, checked before it is opened, because opening a FIFO blocks. An
-// explicit (-f) file may be anything readable but a directory, such as a pipe or
-// /dev/stdin; a FIFO with no writer then blocks, like cat. The size check is repeated
-// while reading, because some files report a wrong size (0 for /proc files) or grow
-// after the stat. regular reports whether the file read was a regular file. When
-// trusted is not nil (a parent Madefile that passed checkParentMadefile), the file
-// opened must be that same file, or readMadefile fails with errChangedAfterCheck.
-func readMadefile(path string, explicit bool, trusted fs.FileInfo) (source []byte, regular bool, err error) {
-	info, err := os.Stat(path)
-	if err != nil {
-		return nil, false, err
-	}
-	if explicit && info.IsDir() {
-		return nil, false, &fs.PathError{Op: "read", Path: path, Err: errIsDir}
-	}
-	if !explicit && !info.Mode().IsRegular() {
-		return nil, false, fmt.Errorf("%s is not a regular file", path)
-	}
-	if info.Mode().IsRegular() && info.Size() > maxMadefileBytes {
-		return nil, false, fmt.Errorf("%s %w (%d bytes)", path, errTooLarge, maxMadefileBytes)
-	}
-	f, err := os.Open(path)
-	if err != nil {
-		return nil, false, err
-	}
-	defer func() { _ = f.Close() }()
-	if info, err = f.Stat(); err != nil {
-		return nil, false, err
-	}
-	if trusted != nil && !os.SameFile(trusted, info) {
-		return nil, false, errChangedAfterCheck
-	}
-	regular = info.Mode().IsRegular()
-	if !explicit && !regular {
-		return nil, false, fmt.Errorf("%s is not a regular file", path)
-	}
-	source, err = readLimited(f, path)
-	return source, regular, err
-}
-
-// errChangedAfterCheck is readMadefile's reason for a parent Madefile that is no
-// longer the file checkParentMadefile checked.
-var errChangedAfterCheck = errors.New("it was replaced after its owner and mode were checked")
-
-// errIsDir is readMadefile's reason for an explicit path that is a directory.
-var errIsDir = errors.New("is a directory")
-
-// readLimited reads r to the end, or fails with errTooLarge once it passes
-// maxMadefileBytes.
-func readLimited(r io.Reader, path string) ([]byte, error) {
-	b, err := io.ReadAll(io.LimitReader(r, maxMadefileBytes+1))
-	if err != nil {
-		return nil, err
-	}
-	if len(b) > maxMadefileBytes {
-		return nil, fmt.Errorf("%s %w (%d bytes)", path, errTooLarge, maxMadefileBytes)
-	}
-	return b, nil
-}
-
-// errTooLarge is wrapped by readMadefile for a file over maxMadefileBytes.
-var errTooLarge = errors.New("exceeds maximum size")
-
 // runCheck lints the task file at path for made --check, prints the findings to
 // stdout in format, and returns the exit code: 1 if there is an error (or, with
 // strict, a warning), otherwise 0. A file that cannot be read is reported on stderr
-// as text in every format, exit 1. explicit and trusted are as for readMadefile;
+// as text in every format, exit 1. explicit and trusted are as for discover.Read;
 // opts selects the optional checks.
 func runCheck(stdout, stderr io.Writer, path string, explicit bool, trusted fs.FileInfo, strict bool, opts lint.Options, format outputFormat) int {
 	var diags []lint.Diagnostic
-	source, _, err := readMadefile(path, explicit, trusted)
+	source, _, err := discover.Read(path, explicit, trusted)
 	switch {
-	case errors.Is(err, errTooLarge):
+	case errors.Is(err, discover.ErrTooLarge):
 		diags = []lint.Diagnostic{{Severity: lint.Error, Rule: "file-too-large",
-			Msg: fmt.Sprintf("file exceeds the maximum size of %d bytes", maxMadefileBytes)}}
+			Msg: fmt.Sprintf("file exceeds the maximum size of %d bytes", discover.MaxBytes)}}
 	case err != nil:
 		fmt.Fprintf(stderr, "made: cannot read %s: %s\n", display.Path(path), display.EscapeErr(pathOnlyOnce(path, err)))
 		return 1
@@ -1134,37 +960,6 @@ func plural(n int, noun string) string {
 func isRegularFile(path string) bool {
 	info, err := os.Stat(path)
 	return err == nil && info.Mode().IsRegular()
-}
-
-// errNotRegular is checkMadefile's reason for an existing path that is not a regular file.
-var errNotRegular = errors.New("not a regular file")
-
-// checkMadefile returns nil if path is a regular file (following symlinks), otherwise
-// the reason it cannot be used, without the path.
-func checkMadefile(path string) error {
-	info, err := os.Stat(path)
-	if err != nil {
-		if errors.Is(err, fs.ErrNotExist) {
-			if target, lerr := os.Readlink(path); lerr == nil {
-				return fmt.Errorf("broken symlink to %s", target)
-			}
-		}
-		return pathErrReason(err)
-	}
-	if !info.Mode().IsRegular() {
-		return errNotRegular
-	}
-	return nil
-}
-
-// pathErrReason returns the error inside a *fs.PathError, dropping the operation
-// and path, or err itself otherwise.
-func pathErrReason(err error) error {
-	var pathErr *fs.PathError
-	if errors.As(err, &pathErr) {
-		return pathErr.Err
-	}
-	return err
 }
 
 // isSymlink reports whether path exists and is a symlink (does not follow the link).

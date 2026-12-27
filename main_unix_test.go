@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/Tarektouati/made/internal/display"
 	"github.com/Tarektouati/made/internal/testenv"
 )
 
@@ -129,5 +130,42 @@ func TestInitSymlinkNotRegular(t *testing.T) {
 				t.Errorf("Madefile.md link = %q (err: %v), want it to still point to %q", got, err, tc.target)
 			}
 		})
+	}
+}
+
+// TestRunRefusesUntrustedParentMadefile checks the message and exit code of every
+// command that reads the task file, and that the task does not run.
+func TestRunRefusesUntrustedParentMadefile(t *testing.T) {
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	testenv.MkTree(t, root, ".git/", "a/")
+	t.Chdir(filepath.Join(root, "a"))
+	mf := filepath.Join(root, "Madefile.md")
+	marker := filepath.Join(root, "ran")
+	if err := os.WriteFile(mf, []byte("### touch\n```sh\ntouch "+marker+"\n```\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(mf, 0o666); err != nil {
+		t.Fatal(err)
+	}
+	refusal := []string{"made: refusing " + mf + " found in a parent directory: it is world-writable (mode 0666)",
+		"made: hint: ", "made -f " + display.ShellQuotePath(mf)}
+	checkRunCases(t, []runCase{
+		{name: "task", args: []string{"touch"}, wantCode: 1, wantStderr: refusal},
+		{name: "list", args: []string{"--list"}, wantCode: 1, wantStderr: refusal, notStdout: []string{"touch"}},
+		{name: "check", args: []string{"--check"}, wantCode: 1, wantStderr: refusal},
+		{name: "list-names", args: []string{"--list-names"}, wantCode: 1, notStdout: []string{"touch"}},
+		// --skill reads no task file, so the refused one does not stop it.
+		{name: "skill", args: []string{"--skill"}, wantStdout: []string{"name: made"}, notStderr: []string{"refusing"}},
+	})
+	if _, err := os.Stat(marker); err == nil {
+		t.Error("the refused task ran")
+	}
+
+	var stdout, stderr bytes.Buffer
+	if code := run([]string{"-f", mf, "--list-names"}, &stdout, &stderr); code != 0 || !strings.Contains(stdout.String(), "touch") {
+		t.Errorf("run(-f %q --list-names) = %d, stdout %q, stderr %q; want the task listed", mf, code, &stdout, &stderr)
 	}
 }
