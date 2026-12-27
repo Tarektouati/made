@@ -79,4 +79,4 @@ func hostLimits() osLimits {
 }
 
 // envLen returns 0: the environment does not count against the command-line limit.
-func envLen() int { return 0 }
+func envLen(env []string) int { return 0 }
