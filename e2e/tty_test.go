@@ -111,15 +111,64 @@ func TestCtrlCOnTTYTearsDownTrapChild(t *testing.T) {
 	checkGone(t, append(pids, orphan...))
 }
 
+// TestTimeoutOnTTY checks --timeout on a terminal, where the task shares made's process
+// group: its descendants are torn down and made exits 124. SIGTERM must be sent as soon
+// as the timeout fires, without the grace period a Ctrl-C starts with, and a Ctrl-C
+// during the timeout's own grace period must skip the rest of it.
+func TestTimeoutOnTTY(t *testing.T) {
+	requireBash(t)
+	const timeout = 2 * time.Second
+	const children = "sleep 300 & echo $! >> pids\nsleep 301 & echo $! >> pids\n"
+	tests := []struct {
+		name     string
+		script   string
+		ctrlC    bool
+		min, max time.Duration // how long made may take to exit after the timeout
+	}{
+		{"SIGTERM sent at once", children + "echo ok > ready\nwait", false, 0, 2 * time.Second},
+		{"TERM ignored", "trap '' TERM\n" + children + "echo ok > ready\nwait", false, killGrace, 10 * time.Second},
+		{"Ctrl-C forces the kill", "trap '' TERM INT\n" + children + "echo ok > ready\nwait", true, 0, 2 * time.Second},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			begin := time.Now()
+			var acts []func(*os.File)
+			if tt.ctrlC {
+				acts = append(acts, func(master *os.File) {
+					time.Sleep(time.Until(begin.Add(timeout + 500*time.Millisecond)))
+					if _, err := master.Write([]byte{0x03}); err != nil {
+						t.Fatalf("press Ctrl-C: %v", err)
+					}
+				})
+			}
+			dir, _, pids := startTTYTaskFlags(t, []string{"--timeout", timeout.String()}, tt.script, acts...)
+			if status := waitStatus(t, dir); status != "124" {
+				t.Errorf("made exit status = %q, want 124", status)
+			}
+			if took := time.Since(begin) - timeout; took < tt.min || took > tt.max {
+				t.Errorf("made exited %v after the timeout, want between %v and %v", took, tt.min, tt.max)
+			}
+			checkGone(t, pids)
+		})
+	}
+}
+
 // startTTYTask runs script as a task of made on a new pseudo-terminal, waits until it
 // writes dir/ready, and returns its directory, made's pid and the pids the script
 // appended to dir/pids. Each act then gets the terminal's master end. The script fails
 // (and never writes ready) if its stdin is not the terminal.
 func startTTYTask(t *testing.T, script string, acts ...func(master *os.File)) (dir string, madePid int, pids []int) {
 	t.Helper()
+	return startTTYTaskFlags(t, nil, script, acts...)
+}
+
+// startTTYTaskFlags is startTTYTask with flags for made before the task name.
+func startTTYTaskFlags(t *testing.T, flags []string, script string, acts ...func(master *os.File)) (dir string, madePid int, pids []int) {
+	t.Helper()
 	script = "test -t 0\necho $PPID > made.pid\n" + script
 	dir = writeTasks(t, "Madefile.md", "### gc\n```bash\n"+script+"\n```\n")
-	master := startOnTTY(t, dir, "gc")
+	master := startOnTTY(t, dir, append(flags, "gc")...)
 
 	waitForFile(t, filepath.Join(dir, "ready"))
 	madePid = testenv.ReadPids(t, filepath.Join(dir, "made.pid"))[0]
