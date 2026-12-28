@@ -156,11 +156,12 @@ func pathErrReason(err error) error {
 // Read reads a task file of at most MaxBytes. A discovered file must
 // be a regular file, checked before it is opened, because opening a FIFO blocks. An
 // explicit (-f) file may be anything readable but a directory, such as a pipe or
-// /dev/stdin; a FIFO with no writer then blocks, like cat. The size check is repeated
-// while reading, because some files report a wrong size (0 for /proc files) or grow
-// after the stat. regular reports whether the file read was a regular file. When
-// trusted is not nil (a parent Madefile that passed checkParentMadefile), the file
-// opened must be that same file, or Read fails with errChangedAfterCheck.
+// /dev/stdin; a FIFO with no writer then blocks, like cat (see openedReader for how a
+// pipe is read to its end on macOS). The size check is repeated while reading, because
+// some files report a wrong size (0 for /proc files) or grow after the stat. regular
+// reports whether the file read was a regular file. When trusted is not nil (a parent
+// Madefile that passed checkParentMadefile), the file opened must be that same file, or
+// Read fails with errChangedAfterCheck.
 func Read(path string, explicit bool, trusted fs.FileInfo) (source []byte, regular bool, err error) {
 	info, err := os.Stat(path)
 	if err != nil {
@@ -190,7 +191,9 @@ func Read(path string, explicit bool, trusted fs.FileInfo) (source []byte, regul
 	if !explicit && !regular {
 		return nil, false, fmt.Errorf("%s is not a regular file", path)
 	}
-	source, err = readLimited(f, path)
+	r, done := openedReader(f, info)
+	defer done()
+	source, err = readLimited(r, path)
 	return source, regular, err
 }
 
