@@ -147,7 +147,9 @@ func markers(t *testing.T, dir string) []string {
 // TestRunCancelTearsDownDescendants cancels tasks whose background children write a
 // marker after a delay, and checks that none survives in either stdin mode. Each script
 // appends its children's pids to "pids" and writes "ready" once they are running; a
-// child that ignores SIGTERM must outlive killGrace to prove it was force-killed.
+// child that ignores SIGTERM must outlive killGrace to prove it was force-killed. The
+// nested bash runs without made's -e, so it needs && to keep a subshell whose sleep is
+// killed first from writing the marker before its own SIGTERM arrives.
 func TestRunCancelTearsDownDescendants(t *testing.T) {
 	requireCmd(t, "bash")
 	scripts := []struct {
@@ -155,7 +157,7 @@ func TestRunCancelTearsDownDescendants(t *testing.T) {
 		script string
 	}{
 		{"background children", "( sleep 1; echo alive > m1 ) &\necho $! >> pids\n( sleep 1; echo alive > m2 ) &\necho $! >> pids\necho ok > ready\nwait"},
-		{"nested grandchild", "bash -c '( sleep 1; echo alive > m ) & echo $! >> pids; echo ok > ready; wait' &\nwait"},
+		{"nested grandchild", "bash -c '( sleep 1 && echo alive > m ) & echo $! >> pids; echo ok > ready; wait' &\nwait"},
 		{"TERM ignored", "trap '' TERM\n( sleep 4; echo alive > m ) &\necho $! >> pids\necho ok > ready\nwait"},
 	}
 	forEachStdinMode(t, func(t *testing.T, _ stdinMode) {
