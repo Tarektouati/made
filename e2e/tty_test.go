@@ -89,6 +89,44 @@ func TestCtrlCOnTTYLetsTaskCleanUp(t *testing.T) {
 	checkGone(t, pids)
 }
 
+// TestTerminalSignalOnTTYExitsZero presses Ctrl-C or Ctrl-\ on the terminal of a task
+// that traps the signal and exits 0: made must exit 0 too and report no error. The trap's
+// short sleep lets made see the signal before the task exits.
+func TestTerminalSignalOnTTYExitsZero(t *testing.T) {
+	requireBash(t)
+	for _, tt := range []struct {
+		name, trap string
+		key        byte
+	}{
+		{"Ctrl-C", "INT", 0x03},
+		{`Ctrl-\`, "QUIT", 0x1c},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			// The script drops its own stderr: bash reports the killed child there with
+			// the prefix "made:", its $0, which must not be taken for made's errors.
+			script := "exec 2>/dev/null\ntrap 'kill $!; sleep 0.2; exit 0' " + tt.trap + "\n" +
+				"sleep 300 & echo $! >> pids\necho ok > ready\nwait"
+			dir, _, pids := startTTYTask(t, script, func(master *os.File) {
+				if _, err := master.Write([]byte{tt.key}); err != nil {
+					t.Fatalf("press %s: %v", tt.name, err)
+				}
+			})
+			if status := waitStatus(t, dir); status != "0" {
+				t.Errorf("made exit status = %q, want the trap's 0", status)
+			}
+			stderr, err := os.ReadFile(filepath.Join(dir, "stderr"))
+			if err != nil {
+				t.Fatalf("read made's stderr: %v", err)
+			}
+			if strings.Contains(string(stderr), "made:") {
+				t.Errorf("stderr = %q, want no error from made", stderr)
+			}
+			checkGone(t, pids)
+		})
+	}
+}
+
 // TestCtrlCOnTTYTearsDownTrapChild presses Ctrl-C on the terminal of a task whose INT
 // trap starts a background child and exits at once, orphaning it before made could
 // see it as a descendant of the interpreter: it must still be torn down. made scans for
@@ -185,10 +223,11 @@ func startTTYTaskFlags(t *testing.T, flags []string, script string, acts ...func
 }
 
 // startOnTTY runs made with args in dir on a new pseudo-terminal, under a bash that
-// leads the terminal's session and writes made's exit status to dir/status, and returns
-// the terminal's master end. The session outlives made, so the hangup the kernel sends
-// when a session leader exits cannot clean up after it. The bash traps SIGINT and
-// SIGQUIT to survive Ctrl-C and Ctrl-\ without passing an ignored disposition to made.
+// leads the terminal's session and writes made's stderr to dir/stderr and its exit status
+// to dir/status, and returns the terminal's master end. The session outlives made, so the
+// hangup the kernel sends when a session leader exits cannot clean up after it. The bash
+// traps SIGINT and SIGQUIT to survive Ctrl-C and Ctrl-\ without passing an ignored
+// disposition to made.
 func startOnTTY(t *testing.T, dir string, args ...string) *os.File {
 	t.Helper()
 	master, slave, err := openPTY()
@@ -199,7 +238,7 @@ func startOnTTY(t *testing.T, dir string, args ...string) *os.File {
 	// Reading the master end keeps the terminal's output buffer from filling up.
 	go func() { _, _ = io.Copy(io.Discard, master) }()
 
-	wrapper := `trap : INT QUIT; "$0" "$@"; echo $? > status; exec sleep 60`
+	wrapper := `trap : INT QUIT; "$0" "$@" 2> stderr; echo $? > status; exec sleep 60`
 	cmd := exec.CommandContext(t.Context(), "bash", append([]string{"-c", wrapper, madeBin}, args...)...)
 	cmd.Dir = dir
 	cmd.Stdin, cmd.Stdout, cmd.Stderr = slave, slave, slave
