@@ -56,15 +56,37 @@ func checkRunCases(t *testing.T, cases []runCase) {
 		t.Run(tt.name, func(t *testing.T) {
 			var stdout, stderr bytes.Buffer
 			code := run(tt.args, &stdout, &stderr)
-			if code != tt.wantCode {
-				t.Errorf("run(%q) = %d, want %d\nstdout: %s\nstderr: %s", tt.args, code, tt.wantCode, &stdout, &stderr)
-			}
-			checkContains(t, "stdout", stdout.String(), tt.wantStdout, true)
-			checkContains(t, "stderr", stderr.String(), tt.wantStderr, true)
-			checkContains(t, "stdout", stdout.String(), tt.notStdout, false)
-			checkContains(t, "stderr", stderr.String(), tt.notStderr, false)
+			checkRunResult(t, tt, code, stdout.String(), stderr.String())
 		})
 	}
+}
+
+// checkRunCaseWithin is checkRunCases for one case that could block: it fails the test
+// when run has not returned after limit. run may still be writing then, so its output
+// is not read.
+func checkRunCaseWithin(t *testing.T, tt runCase, limit time.Duration) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	done := make(chan int, 1)
+	go func() { done <- run(tt.args, &stdout, &stderr) }()
+	select {
+	case code := <-done:
+		checkRunResult(t, tt, code, stdout.String(), stderr.String())
+	case <-time.After(limit):
+		t.Fatalf("run(%q) did not return within %s", tt.args, limit)
+	}
+}
+
+// checkRunResult reports each way the result of run differs from what tt wants.
+func checkRunResult(t *testing.T, tt runCase, code int, stdout, stderr string) {
+	t.Helper()
+	if code != tt.wantCode {
+		t.Errorf("run(%q) = %d, want %d\nstdout: %s\nstderr: %s", tt.args, code, tt.wantCode, stdout, stderr)
+	}
+	checkContains(t, "stdout", stdout, tt.wantStdout, true)
+	checkContains(t, "stderr", stderr, tt.wantStderr, true)
+	checkContains(t, "stdout", stdout, tt.notStdout, false)
+	checkContains(t, "stderr", stderr, tt.notStderr, false)
 }
 
 // checkContains reports each substring of subs whose presence in got differs from want.
@@ -636,12 +658,11 @@ func TestRunReadsExplicitFIFO(t *testing.T) {
 			fifo := filepath.Join(t.TempDir(), "tasks.md")
 			testenv.MkFIFO(t, fifo)
 			feedFIFO(t, fifo, []byte(tt.content))
-			tt.runCase.name = tt.name
 			tt.args = []string{"-f", fifo, "-l"}
 			if tt.check {
 				tt.args = []string{"--check", "-f", fifo}
 			}
-			checkRunCases(t, []runCase{tt.runCase})
+			checkRunCaseWithin(t, tt.runCase, 10*time.Second)
 		})
 	}
 }
