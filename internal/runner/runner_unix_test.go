@@ -4,6 +4,7 @@ package runner
 
 import (
 	"context"
+	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -98,6 +99,15 @@ type signalCause struct{ sig os.Signal }
 
 func (c signalCause) Error() string     { return c.sig.String() }
 func (c signalCause) Signal() os.Signal { return c.sig }
+
+// noticedCause is a signalCause that calls noticed when Run asks for the signal, which it
+// does only once it has chosen the cancel over the task's exit.
+type noticedCause struct {
+	signalCause
+	noticed func()
+}
+
+func (c noticedCause) Signal() os.Signal { c.noticed(); return c.sig }
 
 // cancelTask runs script in a fresh directory, waits until it writes "ready", cancels
 // it with cause (nil for a plain cancel), and returns the directory once Run returns
@@ -221,6 +231,72 @@ func TestRunTerminalSignalEscalatesAfterGrace(t *testing.T) {
 			waitGone(t, filepath.Join(dir, "pids"))
 			if m := markers(t, dir); len(m) > 0 {
 				t.Errorf("child survived the escalation after the grace period and wrote %v", m)
+			}
+		})
+	}
+}
+
+// TestRunTerminalSignalResult checks what Run returns after a signal that may have come
+// from the terminal: a *SignalHandledError with the task's own result, nil for exit 0,
+// when the task exits by itself, even if a child outlives it. A task torn down after the
+// grace period gives no *SignalHandledError, whatever status it ends with. A script that
+// exits by itself first waits for Run to notice the cancel (see noticedCause), so it
+// cannot finish before it.
+func TestRunTerminalSignalResult(t *testing.T) {
+	requireCmd(t, "bash")
+	setMode(t, stdinMode{"tty", true, true})
+	const child = "sleep 30 & echo $! >> pids\n"
+	// Bounded, so the script does not run forever if the test process dies.
+	const untilNoticed = "echo ok > ready\nwhile [ ! -e noticed ] && [ \"$SECONDS\" -lt 30 ]; do sleep 0.05; done\n"
+	tests := []struct {
+		name    string
+		script  string
+		handled bool
+		code    int
+	}{
+		{"exits 0", untilNoticed, true, 0},
+		{"exits 0 with a surviving child", child + untilNoticed, true, 0},
+		{"exits 3", untilNoticed + "exit 3", true, 3},
+		{"exits 0 on SIGTERM after the grace period", "trap 'exit 0' TERM\n" + child + "echo ok > ready\nwait", false, 0},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
+			dir := t.TempDir()
+			ctx, cancel := context.WithCancelCause(context.Background())
+			defer cancel(nil)
+			done := make(chan error, 1)
+			go func() { done <- Run(ctx, nil, task.Task{Name: "gc", Script: tt.script}, dir, nil) }()
+			waitForFile(t, filepath.Join(dir, "ready"))
+			cancel(noticedCause{signalCause{os.Interrupt}, func() {
+				if err := os.WriteFile(filepath.Join(dir, "noticed"), nil, 0o644); err != nil {
+					t.Errorf("tell the script Run noticed the cancel: %v", err)
+				}
+			}})
+			var err error
+			select {
+			case err = <-done:
+			case <-time.After(2*killGrace + 5*time.Second):
+				t.Fatal("Run did not return after cancel")
+			}
+
+			var handled *SignalHandledError
+			switch isHandled := errors.As(err, &handled); {
+			case isHandled != tt.handled:
+				t.Errorf("Run = %v (%T), want a *SignalHandledError: %v", err, err, tt.handled)
+			case !isHandled:
+				if !errors.Is(err, context.Canceled) {
+					t.Errorf("Run = %v, want context.Canceled: the trap did not exit 0", err)
+				}
+			case tt.code == 0:
+				if handled.Err != nil {
+					t.Errorf("SignalHandledError.Err = %v, want nil for exit 0", handled.Err)
+				}
+			default:
+				wantExitCode(t, handled.Err, tt.code)
+			}
+			if strings.Contains(tt.script, child) {
+				waitGone(t, filepath.Join(dir, "pids"))
 			}
 		})
 	}

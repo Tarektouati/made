@@ -341,6 +341,10 @@ func awaitTerminalSignal(cmd *exec.Cmd, td *teardown, done <-chan error, force <
 				awaitSurvivors(cmd, td, time.After(killGrace), force)
 				signalKill(cmd, td)
 			}
+			// os/exec reports context.Canceled for a cancelled process that exited 0.
+			if errors.Is(err, context.Canceled) {
+				err = nil
+			}
 			return &SignalHandledError{Err: err}
 		case <-force:
 			trackDescendants(cmd, td)
