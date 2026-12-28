@@ -3,6 +3,7 @@ package e2e
 import (
 	"bytes"
 	"os"
+	"runtime"
 	"unsafe"
 
 	"golang.org/x/sys/unix"
@@ -24,10 +25,16 @@ func openPTY() (master, slave *os.File, err error) {
 		return nil, nil, err
 	}
 	// TIOCPTYGNAME fills a 128-byte buffer with the slave's NUL-terminated path.
+	// x/sys has no wrapper for it, so pass the buffer's address as IoctlSetInt's
+	// integer argument. Pin it: Go only keeps such a buffer from moving (as when the
+	// stack grows) for direct syscalls, not for an ordinary function like this one.
 	var name [128]byte
-	if _, _, errno := unix.Syscall(unix.SYS_IOCTL, uintptr(fd), unix.TIOCPTYGNAME, uintptr(unsafe.Pointer(&name[0]))); errno != 0 {
+	var pin runtime.Pinner
+	pin.Pin(&name)
+	defer pin.Unpin()
+	if err = unix.IoctlSetInt(fd, unix.TIOCPTYGNAME, int(uintptr(unsafe.Pointer(&name)))); err != nil {
 		_ = master.Close()
-		return nil, nil, errno
+		return nil, nil, err
 	}
 	path := string(name[:bytes.IndexByte(name[:], 0)])
 	slave, err = os.OpenFile(path, os.O_RDWR|unix.O_NOCTTY, 0)
