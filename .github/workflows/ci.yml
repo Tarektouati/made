@@ -44,6 +44,13 @@ jobs:
         run: proto install
       - name: Run golangci-lint
         run: made lint
+      # Files built only on macOS (such as e2e/pty_darwin_test.go) are invisible to
+      # the Linux run above. Linting for darwin needs no macOS runner.
+      - name: Run golangci-lint for darwin
+        if: ${{ !cancelled() }}
+        env:
+          GOOS: darwin
+        run: made lint
 
   test:
     name: Test (${{ matrix.os }})
