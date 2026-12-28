@@ -40,8 +40,10 @@ func TestTimeoutTearsDownTask(t *testing.T) {
 			script: "( trap '' TERM; exec sleep 300 ) &\necho $! >> pids\nwait"},
 		{name: "everything ignores TERM", wantCode: 124, min: killGrace, max: 10 * time.Second,
 			script: "trap '' TERM\necho $$ >> pids\nsleep 300 &\necho $! >> pids\nwait"},
+		// It loops instead of using wait, which returns once SIGTERM kills the child: the
+		// script could then end before its own SIGTERM arrives, without running the trap.
 		{name: "handles TERM and exits 0", wantCode: 124, max: 2 * time.Second, wantFile: "clean",
-			script: "trap 'kill $!; echo ok > clean; exit 0' TERM\nsleep 300 &\necho $! >> pids\nwait"},
+			script: "trap 'echo ok > clean; exit 0' TERM\nsleep 300 &\necho $! >> pids\nwhile :; do sleep 0.05 || :; done"},
 		{name: "SIGINT during the grace period", wantCode: 124, max: 2 * time.Second,
 			sig: syscall.SIGINT, sigAt: timeout + 500*time.Millisecond,
 			script: "trap '' TERM\nsleep 300 &\necho $! >> pids\nwait"},
