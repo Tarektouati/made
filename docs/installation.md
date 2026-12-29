@@ -43,6 +43,10 @@ on macOS and Linux.
   script itself may keep running too, for example after a timeout. Have
   scripts wait for and stop their own children, or stop a leftover tree with
   `taskkill /T /F /PID <pid>`.
+- **Ctrl-C exits with `130`**, also when it ends the task before `made` sees it: a task
+  that ends with Windows' status for Ctrl-C (`STATUS_CONTROL_C_EXIT`, `0xC000013A`) makes
+  `made` exit with `130`. A task that handles Ctrl-C and exits before `made` sees it keeps
+  its own exit code.
 - **No ownership check.** A Madefile found in a parent directory is used without the
   owner and permission check of the [trust model](../SECURITY.md#trust-model).
 
