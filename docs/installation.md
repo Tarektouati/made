@@ -72,11 +72,11 @@ Installs the latest release for macOS or Linux (`amd64`/`arm64`) into
 installed), using `sudo` when that directory is not
 writable. If `sudo` is missing or fails (for example with no terminal to prompt on),
 it installs into `~/.local/bin` instead. Set `MADE_VERSION` to pin a release
-(`v0.9.0`, `0.9.0`, or `latest`) and `MADE_INSTALL_DIR` to change the target
+(`v0.10.0`, `0.10.0`, or `latest`) and `MADE_INSTALL_DIR` to change the target
 directory; give it as an absolute path (`$HOME/bin`, not a quoted `~/bin`):
 
 ```sh
-curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | MADE_VERSION=v0.9.0 MADE_INSTALL_DIR="$HOME/bin" sh
+curl -fsSL https://raw.githubusercontent.com/Tarektouati/made/main/install.sh | MADE_VERSION=v0.10.0 MADE_INSTALL_DIR="$HOME/bin" sh
 ```
 
 The script downloads only over HTTPS with TLS 1.2 or later and refuses a redirect to
@@ -218,11 +218,11 @@ is installed. To check a release by hand, take the public key (`MINISIGN_PUBKEY`
 `install.sh` at the release's tag:
 
 ```sh
-tag=v0.9.0
+tag=v0.10.0
 key=$(curl -fsSL "https://raw.githubusercontent.com/Tarektouati/made/$tag/install.sh" | sed -n 's/^MINISIGN_PUBKEY="\(.*\)"$/\1/p')
 base=https://github.com/Tarektouati/made/releases/download/$tag
 curl -fsSLO "$base/checksums.txt" -O "$base/checksums.txt.minisig" -O "$base/made_${tag#v}_linux_amd64.tar.gz"
-minisign -V -P "$key" -m checksums.txt          # prints: Trusted comment: made v0.9.0 checksums.txt
+minisign -V -P "$key" -m checksums.txt          # prints: Trusted comment: made v0.10.0 checksums.txt
 sha256sum --ignore-missing -c checksums.txt     # macOS: shasum -a 256 --ignore-missing -c checksums.txt
 ```
 
@@ -232,8 +232,8 @@ shows that the archive was built by `release.yml` in this repository from that t
 without a key to fetch:
 
 ```sh
-gh attestation verify made_0.9.0_linux_amd64.tar.gz --repo Tarektouati/made \
-  --signer-workflow Tarektouati/made/.github/workflows/release.yml --source-ref refs/tags/v0.9.0
+gh attestation verify made_0.10.0_linux_amd64.tar.gz --repo Tarektouati/made \
+  --signer-workflow Tarektouati/made/.github/workflows/release.yml --source-ref refs/tags/v0.10.0
 ```
 
 Releases `v0.8.0` and older have none of these; only their checksum can be checked.
