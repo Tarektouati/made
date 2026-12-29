@@ -2,16 +2,10 @@ package main
 
 import (
 	"context"
-	"errors"
 	"os"
-	"path/filepath"
-	"runtime"
 	"syscall"
 	"testing"
 	"time"
-
-	"github.com/Tarektouati/made/internal/runner"
-	"github.com/Tarektouati/made/internal/task"
 )
 
 // hangScript is a bash script that outlasts every timeout in these tests, but not by
@@ -80,53 +74,6 @@ func TestTimeoutStartupError(t *testing.T) {
 	})
 }
 
-// TestTimedOut checks which results of runner.Run count as a timeout once the timeout
-// has cancelled the context: not the errors of a task that could not start. The context
-// is cancelled before Run, so nothing here depends on timing.
-func TestTimedOut(t *testing.T) {
-	requireCmd(t, "bash")
-	const after = time.Minute
-	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(taskTimedOut{after})
-	check := func(t *testing.T, err error, want bool) {
-		t.Helper()
-		if d, ok := timedOut(ctx, err); d != after || ok != want {
-			t.Errorf("timedOut(ctx, %v) = %v, %v; want %v, %v", err, d, ok, after, want)
-		}
-	}
-	runTask := func(lang, script string) error {
-		return runner.Run(ctx, nil, task.Task{Name: "t", Lang: lang, Script: script}, "", nil)
-	}
-
-	t.Run("valid task", func(t *testing.T) {
-		err := runTask("bash", hangScript)
-		if !errors.Is(err, context.Canceled) {
-			t.Errorf("Run = %v, want context.Canceled", err)
-		}
-		check(t, err, true)
-	})
-	t.Run("exit 0", func(t *testing.T) { check(t, nil, true) })
-	t.Run("arguments too large", func(t *testing.T) { check(t, &runner.ArgLimitError{Err: syscall.E2BIG}, false) })
-	for _, tt := range []struct{ name, lang, script string }{
-		{"unsupported language", "cobol", ":"},
-		{"empty script", "bash", " \n"},
-		{"NUL byte", "bash", "echo \x00"},
-	} {
-		t.Run(tt.name, func(t *testing.T) { check(t, runTask(tt.lang, tt.script), false) })
-	}
-	t.Run("interpreter not found", func(t *testing.T) {
-		t.Setenv("PATH", t.TempDir())
-		check(t, runTask("bash", ":"), false)
-	})
-	t.Run("interpreter not executable", func(t *testing.T) {
-		if runtime.GOOS == "windows" {
-			t.Skip("needs Unix permission bits")
-		}
-		t.Setenv("PATH", filepath.Dir(writeTemp(t, "bash", "#!/bin/sh\n")))
-		check(t, runTask("bash", ":"), false)
-	})
-}
-
 // TestTimeoutWithEnvFile checks that --timeout and --env-file work together, in either
 // order: the task gets the file's variables, whether it finishes in time or times out,
 // and each flag still reports its own errors. The hang task exits 1 without them.
@@ -176,7 +123,7 @@ func TestWatchSignalsTimeout(t *testing.T) {
 		silent(t, "force", force)
 		sigs <- os.Interrupt
 		fires(t, "force", force)
-		if d, ok := timedOut(ctx, nil); !ok || d != time.Millisecond {
+		if d, ok := timedOut(ctx); !ok || d != time.Millisecond {
 			t.Errorf("timedOut = %v, %v; want 1ms, true", d, ok)
 		}
 		if sig := received(); sig != nil {
@@ -195,7 +142,7 @@ func TestWatchSignalsTimeout(t *testing.T) {
 		sigs <- syscall.SIGTERM
 		fires(t, "ctx", ctx.Done())
 		silent(t, "force", force)
-		if _, ok := timedOut(ctx, nil); ok || received() != syscall.SIGTERM {
+		if _, ok := timedOut(ctx); ok || received() != syscall.SIGTERM {
 			t.Errorf("timedOut = %v, received = %v; want the signal", ok, received())
 		}
 	})
@@ -222,7 +169,7 @@ func TestWatchSignalsTimeout(t *testing.T) {
 		ctx, _, stop, received := watchSignals(make(chan os.Signal), 20*time.Millisecond)
 		stop()
 		time.Sleep(never)
-		if _, ok := timedOut(ctx, nil); ok || received() != nil {
+		if _, ok := timedOut(ctx); ok || received() != nil {
 			t.Errorf("timedOut = %v, received = %v after stop, want neither", ok, received())
 		}
 	})

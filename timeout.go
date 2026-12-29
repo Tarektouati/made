@@ -5,7 +5,6 @@ import (
 	"errors"
 	"flag"
 	"fmt"
-	"os/exec"
 	"time"
 )
 
@@ -19,18 +18,12 @@ type taskTimedOut struct{ after time.Duration }
 
 func (e taskTimedOut) Error() string { return fmt.Sprintf("timed out after %v", e.after) }
 
-// timedOut reports whether the timeout is what ended the task, and how long it was. ctx
-// is runner.Run's context and runErr what it returned. A task that could not start gives
-// another error than those below, which is then what made must report.
-func timedOut(ctx context.Context, runErr error) (time.Duration, bool) {
+// timedOut reports whether the timeout is what cancelled ctx, and how long it was. It does
+// not tell whether that stopped the task: only a context.Canceled from runner.Run does.
+func timedOut(ctx context.Context) (time.Duration, bool) {
 	var e taskTimedOut
-	if !errors.As(context.Cause(ctx), &e) {
-		return 0, false
-	}
-	// context.Canceled is a task that handled SIGTERM and exited 0, or one the timeout
-	// stopped before its process was started.
-	var exitErr *exec.ExitError
-	return e.after, runErr == nil || errors.Is(runErr, context.Canceled) || errors.As(runErr, &exitErr)
+	ok := errors.As(context.Cause(ctx), &e)
+	return e.after, ok
 }
 
 // resolveTimeout returns the duration given with --timeout, 0 when the flag was not

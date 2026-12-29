@@ -193,7 +193,10 @@ var fallbacks = map[string][]string{"python": {"python"}}
 // sends SIGINT and SIGQUIT to its whole foreground group, nothing is signaled during a
 // first grace period, so the task's processes handle Ctrl-C as if they had been run
 // directly; whatever is still running after it is torn down as above. A task that exits
-// by itself then returns a *SignalHandledError wrapping its result.
+// by itself then returns a *SignalHandledError wrapping its result. The error of any
+// other task stopped by the cancel matches context.Canceled, as well as the task's own
+// *exec.ExitError if it has one. A cancel after Run has seen the task exit changes
+// nothing, so only these errors, not ctx, tell whether the cancel counted.
 // Closing force during the grace period sends SIGKILL right away instead of waiting
 // killGrace; a nil force never fires.
 //
@@ -259,10 +262,17 @@ func await(ctx context.Context, cmd *exec.Cmd, td *teardown, done chan error, fo
 	case <-ctx.Done():
 	}
 	td.sig = cancelSignal(ctx)
+	var err error
 	if fromTerminal(td) {
-		return awaitTerminalSignal(cmd, td, done, force)
+		err = awaitTerminalSignal(cmd, td, done, force)
+	} else {
+		err = tearDown(cmd, td, done, force)
 	}
-	return tearDown(cmd, td, done, force)
+	var handled *SignalHandledError
+	if errors.As(err, &handled) {
+		return err
+	}
+	return errors.Join(context.Canceled, err)
 }
 
 // Command is what Run executes for a task: the interpreter found on PATH and the exact

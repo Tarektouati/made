@@ -9,6 +9,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -486,18 +487,29 @@ func run(args []string, stdout, stderr io.Writer) int {
 
 	ctx, force, stop, received := notifySignal(taskTimeout, taskSignals()...)
 	runErr := runner.Run(ctx, force, task, dir, taskArgs, env.vars...)
-	stop() // from here on, a task that finished in time can no longer time out
+	stop() // from here on, a signal or the timeout can no longer be recorded in ctx
+	return taskStatus(ctx, stderr, task.Name, runErr, received())
+}
+
+// taskStatus returns made's exit code for the task called name, given ctx, the context it
+// ran with, runErr, what runner.Run returned, and received, the signal that cancelled ctx
+// (nil if none did). Only runErr tells whether the signal or the timeout counts: either
+// may have been recorded after Run had already seen the task exit.
+func taskStatus(ctx context.Context, stderr io.Writer, name string, runErr error, received os.Signal) int {
 	// A task that handled Ctrl-C or Ctrl-\ itself and exited reports its own status, as
 	// when run from a shell. Otherwise made was interrupted like a shell would be: 128+n
 	// for the signal it received, whatever status the torn-down task ended with.
 	var handled *runner.SignalHandledError
 	if errors.As(runErr, &handled) {
 		runErr = handled.Err
-	} else if sig, ok := received().(syscall.Signal); ok {
-		return 128 + int(sig)
-	} else if after, ok := timedOut(ctx, runErr); ok {
-		fmt.Fprintf(stderr, "made: task %q timed out after %v\n", task.Name, after)
-		return exitTimedOut
+	} else if errors.Is(runErr, context.Canceled) {
+		if sig, ok := received.(syscall.Signal); ok {
+			return 128 + int(sig)
+		}
+		if after, ok := timedOut(ctx); ok {
+			fmt.Fprintf(stderr, "made: task %q timed out after %v\n", name, after)
+			return exitTimedOut
+		}
 	}
 	if runErr != nil {
 		var exitErr *exec.ExitError

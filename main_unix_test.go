@@ -77,8 +77,8 @@ func TestTimedOutTaskExitsZero(t *testing.T) {
 	if !errors.Is(err, context.Canceled) {
 		t.Errorf("Run = %v, want context.Canceled: the trap did not exit 0", err)
 	}
-	if _, ok := timedOut(ctx, err); !ok {
-		t.Errorf("timedOut(ctx, %v) = false, want true", err)
+	if _, ok := timedOut(ctx); !ok {
+		t.Error("timedOut(ctx) = false, want true")
 	}
 }
 
