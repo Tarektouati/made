@@ -304,34 +304,73 @@ func TestRunTerminalSignalResult(t *testing.T) {
 	}
 }
 
-// TestAwaitExitAndTerminalSignal checks that when a task's exit and a signal from the
-// terminal are both there before await looks, the signal is never missed: the result is a
-// *SignalHandledError. The repeats are for select, which picks a ready case at random.
-func TestAwaitExitAndTerminalSignal(t *testing.T) {
+// TestAwaitExitAndCancel checks that when a task's exit and a cancel are both there before
+// await looks, the cancel is never missed: a signal from the terminal gives a
+// *SignalHandledError, any other cancel a context.Canceled, both with the task's own
+// result. The repeats are for select, which picks a ready case at random. await gets a Cmd
+// that was never started, so its teardown has no process to signal: the pid of the one
+// that gave the result may have been reused.
+func TestAwaitExitAndCancel(t *testing.T) {
 	requireCmd(t, "bash")
-	cause := terminalCancel(t)
-	ctx, cancel := context.WithCancelCause(context.Background())
-	cancel(cause)
-	for _, code := range []int{0, 3} {
-		t.Run("exit "+strconv.Itoa(code), func(t *testing.T) {
-			cmd := exec.CommandContext(t.Context(), "bash", "-c", "exit "+strconv.Itoa(code))
-			result := cmd.Run()
-			for range 50 {
-				done := make(chan error, 1)
-				done <- result
-				err := await(ctx, cmd, &teardown{}, done, nil)
-				var handled *SignalHandledError
-				if !errors.As(err, &handled) {
-					t.Fatalf("await = %v (%T), want a *SignalHandledError", err, err)
+	terminal := terminalCancel(t)
+	for _, tt := range []struct {
+		name    string
+		cause   error
+		handled bool
+	}{
+		{"terminal SIGINT", terminal, true},
+		{"SIGTERM", signalCause{syscall.SIGTERM}, false},
+		{"timeout", errors.New("timed out"), false},
+	} {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(tt.cause)
+		for _, code := range []int{0, 3} {
+			t.Run(tt.name+"/exit "+strconv.Itoa(code), func(t *testing.T) {
+				result := exec.CommandContext(t.Context(), "bash", "-c", "exit "+strconv.Itoa(code)).Run()
+				for range 50 {
+					done := make(chan error, 1)
+					done <- result
+					err := await(ctx, &exec.Cmd{}, &teardown{}, done, nil)
+					var handled *SignalHandledError
+					if errors.As(err, &handled) != tt.handled || errors.Is(err, context.Canceled) == tt.handled {
+						t.Fatalf("await = %v (%T), want a *SignalHandledError: %v, else a context.Canceled", err, err, tt.handled)
+					}
+					var exitErr *exec.ExitError
+					if code != 0 {
+						wantExitCode(t, err, code)
+					} else if errors.As(err, &exitErr) || (tt.handled && handled.Err != nil) {
+						t.Fatalf("await = %v (%T), want no task error for exit 0", err, err)
+					}
 				}
-				if code != 0 {
-					wantExitCode(t, handled.Err, code)
-				} else if handled.Err != nil {
-					t.Fatalf("SignalHandledError.Err = %v, want nil for exit 0", handled.Err)
-				}
-			}
-		})
+			})
+		}
 	}
+}
+
+// TestRunTornDownResult checks that the error of a task torn down for a cancel is both a
+// context.Canceled, whatever the task exits with, and the task's own *exec.ExitError.
+func TestRunTornDownResult(t *testing.T) {
+	requireCmd(t, "bash")
+	// Bounded, so the script does not run forever if the test process dies.
+	const script = "trap 'exit 5' TERM\necho ok > ready\nwhile [ \"$SECONDS\" -lt 30 ]; do sleep 0.05 || :; done"
+	forEachStdinMode(t, func(t *testing.T, _ stdinMode) {
+		dir := t.TempDir()
+		ctx, cancel := context.WithCancelCause(context.Background())
+		defer cancel(nil)
+		done := make(chan error, 1)
+		go func() { done <- Run(ctx, nil, task.Task{Name: "gc", Script: script}, dir, nil) }()
+		waitForFile(t, filepath.Join(dir, "ready"))
+		cancel(signalCause{syscall.SIGTERM})
+		select {
+		case err := <-done:
+			if !errors.Is(err, context.Canceled) {
+				t.Errorf("Run = %v (%T), want a context.Canceled", err, err)
+			}
+			wantExitCode(t, err, 5)
+		case <-time.After(killGrace + 5*time.Second):
+			t.Fatal("Run did not return after cancel")
+		}
+	})
 }
 
 // TestRunCancelGivesSurvivorsGrace checks that a child with a SIGTERM handler keeps the

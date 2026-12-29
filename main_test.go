@@ -2,14 +2,17 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"runtime"
 	"slices"
 	"strings"
+	"syscall"
 	"testing"
 	"time"
 
@@ -17,6 +20,7 @@ import (
 	"github.com/Tarektouati/made/internal/display"
 	"github.com/Tarektouati/made/internal/lint"
 	"github.com/Tarektouati/made/internal/parser"
+	"github.com/Tarektouati/made/internal/runner"
 	"github.com/Tarektouati/made/internal/task"
 	"github.com/Tarektouati/made/internal/testenv"
 )
@@ -107,6 +111,127 @@ func checkContains(t *testing.T, label, got string, subs []string, want bool) {
 func requireCmd(t *testing.T, name string) {
 	t.Helper()
 	testenv.RequireCmd(t, name)
+}
+
+// TestTaskStatus checks made's exit code once a signal or the timeout has been recorded:
+// it counts only when runner.Run tore the task down for it (its error is then a
+// context.Canceled too), not when it was recorded after Run had seen the task exit.
+func TestTaskStatus(t *testing.T) {
+	requireCmd(t, "bash")
+	exit := func(script string) error {
+		return exec.CommandContext(t.Context(), "bash", "-c", script).Run()
+	}
+	exit3 := exit("exit 3")
+	tornDown := errors.Join(context.Canceled, exit3)
+	const message = "made: task \"t\" timed out after 1ns\n"
+	type statusCase struct {
+		name       string
+		runErr     error
+		sig        os.Signal // nil: the timeout
+		want       int
+		wantStderr string
+	}
+	tests := []statusCase{
+		{"exit 0, late SIGINT", nil, os.Interrupt, 0, ""},
+		{"exit 3, late SIGINT", exit3, os.Interrupt, 3, ""},
+		{"exit 3, late SIGTERM", exit3, syscall.SIGTERM, 3, ""},
+		{"exit 0, late timeout", nil, nil, 0, ""},
+		{"exit 3, late timeout", exit3, nil, 3, ""},
+		{"handled, exit 0", &runner.SignalHandledError{}, os.Interrupt, 0, ""},
+		{"handled, exit 3", &runner.SignalHandledError{Err: exit3}, os.Interrupt, 3, ""},
+		{"torn down by SIGINT", tornDown, os.Interrupt, 130, ""},
+		{"torn down by SIGTERM", tornDown, syscall.SIGTERM, 143, ""},
+		{"torn down by SIGHUP", tornDown, syscall.SIGHUP, 129, ""},
+		{"torn down by the timeout", tornDown, nil, exitTimedOut, message},
+	}
+	if runtime.GOOS != "windows" { // it reports no signals
+		tests = append(tests, statusCase{"killed by SIGINT, late SIGINT", exit("kill -INT $$"), os.Interrupt, 130, ""})
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			sigs := make(chan os.Signal, 1)
+			timeout := time.Nanosecond
+			if tt.sig != nil {
+				sigs <- tt.sig
+				timeout = 0
+			}
+			ctx, _, stop, received := watchSignals(sigs, timeout)
+			<-ctx.Done()
+			stop()
+			var stderr bytes.Buffer
+			if got := taskStatus(ctx, &stderr, "t", tt.runErr, received()); got != tt.want {
+				t.Errorf("exit code = %d, want %d", got, tt.want)
+			}
+			if stderr.String() != tt.wantStderr {
+				t.Errorf("stderr = %q, want %q", &stderr, tt.wantStderr)
+			}
+		})
+	}
+}
+
+// TestTaskStatusNotStarted checks made's exit code and message for a task that was never
+// started, with SIGINT or the timeout recorded: a task that cannot start reports why, and
+// only one that could have started counts as interrupted or timed out. The context is
+// cancelled before Run, so nothing here depends on timing.
+func TestTaskStatusNotStarted(t *testing.T) {
+	requireCmd(t, "bash")
+	noInterpreter := t.TempDir()
+	notExecutable := filepath.Dir(writeTemp(t, "bash", "#!/bin/sh\n"))
+	const timedOutMessage = "made: task \"t\" timed out after 1m0s\n"
+	causes := []struct {
+		name       string
+		cause      error
+		sig        os.Signal
+		want       int // for a task that could have started
+		wantStderr string
+	}{
+		{"SIGINT", signalReceived{os.Interrupt}, os.Interrupt, 130, ""},
+		{"timeout", taskTimedOut{time.Minute}, nil, exitTimedOut, timedOutMessage},
+	}
+	for _, c := range causes {
+		ctx, cancel := context.WithCancelCause(context.Background())
+		cancel(c.cause)
+		check := func(t *testing.T, runErr error, want int, wantStderr string) {
+			t.Helper()
+			var stderr bytes.Buffer
+			if got := taskStatus(ctx, &stderr, "t", runErr, c.sig); got != want {
+				t.Errorf("exit code = %d, want %d (Run = %v)", got, want, runErr)
+			}
+			if got := stderr.String(); !strings.Contains(got, wantStderr) || (wantStderr == "" && got != "") {
+				t.Errorf("stderr = %q, want %q", got, wantStderr)
+			}
+			if wantStderr != timedOutMessage && strings.Contains(stderr.String(), "timed out") {
+				t.Errorf("stderr = %q, want no timeout", &stderr)
+			}
+		}
+		for _, tt := range []struct {
+			name, lang, script string
+			path               string // replaces PATH, unless empty
+			want               int
+			wantStderr         string
+		}{
+			{"interpreter not found", "bash", ":", noInterpreter, 127, `made: "bash" was not found on PATH`},
+			{"interpreter not executable", "bash", ":", notExecutable, 126, "is not executable"},
+			{"unsupported language", "cobol", ":", "", 1, `made: unsupported language "cobol"`},
+			{"empty script", "bash", " \n", "", 1, "empty code block"},
+			{"NUL byte", "bash", "echo \x00", "", 1, "NUL byte"},
+			{"cancelled before the start", "bash", hangScript, "", c.want, c.wantStderr},
+		} {
+			t.Run(c.name+"/"+tt.name, func(t *testing.T) {
+				if tt.path == notExecutable && runtime.GOOS == "windows" {
+					t.Skip("needs Unix permission bits")
+				}
+				if tt.path != "" {
+					t.Setenv("PATH", tt.path)
+				}
+				err := runner.Run(ctx, nil, task.Task{Name: "t", Lang: tt.lang, Script: tt.script}, "", nil)
+				check(t, err, tt.want, tt.wantStderr)
+			})
+		}
+		t.Run(c.name+"/arguments too large", func(t *testing.T) {
+			check(t, &runner.ArgLimitError{Err: syscall.E2BIG}, 126, "made: ")
+		})
+	}
 }
 
 // TestRun covers the paths that never start a task process.
