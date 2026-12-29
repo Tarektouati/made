@@ -243,16 +243,26 @@ func Run(ctx context.Context, force <-chan struct{}, t task.Task, dir string, ar
 	done := make(chan error, 1)
 	go func() { done <- cmd.Wait() }()
 
+	return await(ctx, cmd, td, done, force)
+}
+
+// await returns the started task's result, read from done, or tears the task down once
+// ctx is cancelled. When both have happened the cancel counts, whichever select picks.
+// done must be buffered: a result read too early is put back for the teardown.
+func await(ctx context.Context, cmd *exec.Cmd, td *teardown, done chan error, force <-chan struct{}) error {
 	select {
 	case err := <-done:
-		return err
-	case <-ctx.Done():
-		td.sig = cancelSignal(ctx)
-		if fromTerminal(td) {
-			return awaitTerminalSignal(cmd, td, done, force)
+		if ctx.Err() == nil {
+			return err
 		}
-		return tearDown(cmd, td, done, force)
+		done <- err
+	case <-ctx.Done():
 	}
+	td.sig = cancelSignal(ctx)
+	if fromTerminal(td) {
+		return awaitTerminalSignal(cmd, td, done, force)
+	}
+	return tearDown(cmd, td, done, force)
 }
 
 // Command is what Run executes for a task: the interpreter found on PATH and the exact

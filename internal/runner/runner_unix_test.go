@@ -304,6 +304,36 @@ func TestRunTerminalSignalResult(t *testing.T) {
 	}
 }
 
+// TestAwaitExitAndTerminalSignal checks that when a task's exit and a signal from the
+// terminal are both there before await looks, the signal is never missed: the result is a
+// *SignalHandledError. The repeats are for select, which picks a ready case at random.
+func TestAwaitExitAndTerminalSignal(t *testing.T) {
+	requireCmd(t, "bash")
+	cause := terminalCancel(t)
+	ctx, cancel := context.WithCancelCause(context.Background())
+	cancel(cause)
+	for _, code := range []int{0, 3} {
+		t.Run("exit "+strconv.Itoa(code), func(t *testing.T) {
+			cmd := exec.CommandContext(t.Context(), "bash", "-c", "exit "+strconv.Itoa(code))
+			result := cmd.Run()
+			for range 50 {
+				done := make(chan error, 1)
+				done <- result
+				err := await(ctx, cmd, &teardown{}, done, nil)
+				var handled *SignalHandledError
+				if !errors.As(err, &handled) {
+					t.Fatalf("await = %v (%T), want a *SignalHandledError", err, err)
+				}
+				if code != 0 {
+					wantExitCode(t, handled.Err, code)
+				} else if handled.Err != nil {
+					t.Fatalf("SignalHandledError.Err = %v, want nil for exit 0", handled.Err)
+				}
+			}
+		})
+	}
+}
+
 // TestRunCancelGivesSurvivorsGrace checks that a child with a SIGTERM handler keeps the
 // grace period to shut down cleanly after the interpreter has already exited on SIGTERM,
 // instead of being force-killed as soon as the interpreter is gone. The child only forks
